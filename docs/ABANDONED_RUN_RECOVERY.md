@@ -19,3 +19,45 @@ python runtime-controller.py recover operation-journal.md --request event.json -
 ```
 
 `recover_abandoned` closes the empty run without starting a fake invocation; `recover_start` also initializes the real current run; `start` initializes from IDLE or RUN_FINISHED. All outputs are separate new local files. Check exact current Library versions and native state before any writes. Upload history and handoff first (one batch), materialize both returned versions and compare exact bytes; then overwrite operation journal and materialize/compare its exact bytes. Treat the journal as the commit marker. Stable history keys and stable recovery body allow retry if interrupted before the final write. A START entry alone is not proof a run reached its WAL commit; reconcile orphan STARTs from actual native evidence. Never treat this as atomic multi-file storage or claim a journal upload succeeded from local output. No checkpoint increment or retailer completion during this path. After verified RUN_STARTED, continue actual planner/source work rather than return a startup report.
+
+## Bounded maintenance recovery
+
+Use this procedure only for intentional, authorized maintenance of the existing task,
+never as a startup routine on each scheduled execution. It introduces no new scheduler
+or lock service and does not weaken ownership, delivery or recovery requirements.
+
+1. Preserve the task's current prompt, checkpoint, schedule, timing settings and enabled
+   state. Pause future starts of this same task, then independently verify the paused
+   state and unchanged schedule. **Paused alone does not prove quiescence:** drain any
+   in-flight invocation and obtain actual terminal status and completion evidence. If
+   another invocation raced with the pause, wait for it to become terminal too.
+2. Establish one private-state maintenance writer. Other interactive/delegated workers
+   must remain read-only, and the existing public collector must not write private state.
+   Record the actual exclusion checks privately. A terminal run or unchanged file alone
+   is not single-writer evidence. Unknown ownership still blocks mutation.
+3. Freshly read and validate the complete native checkpoint and exact journal, history
+   and handoff versions. Require unchanged matching checkpoint sequence, no unresolved
+   delivery uncertainty, and an empty `RUN_STARTED` with no operation or result. Other
+   journal states require their existing operation-specific reconciliation.
+4. Generate a `recover_abandoned` bundle using the actual revision/sequence, genuine
+   terminal invocation evidence, and attestations supported by the completed checks.
+   Do not use `recover_start` to invent a maintenance or scheduled run. Preserve unknown
+   historical outcome, the native checkpoint and all retailer/delivery completion state.
+5. Recheck task quiescence and the exact source file versions immediately before saving.
+   Use the provider's expected-version/CAS precondition when available; any mismatch
+   requires rereading and regenerating from current evidence. If no atomic precondition
+   is available, retain the verified sole-writer maintenance window and explicit version
+   checks; do not describe those checks as CAS or a cross-file transaction. Save history
+   and handoff first, independently download their exact saved versions, and compare both
+   byte-for-byte. Save the operation journal last and independently read back its exact
+   bytes. A partial or uncertain save must be reconciled before claiming completion.
+6. Inspect the saved journal for `RUN_FINISHED`, no operation/result and unchanged
+   checkpoint sequence. Reread the native checkpoint and verify it remains unchanged.
+   Only after all saves/readbacks succeed and maintenance writes are finished, restore
+   the task's original enabled state and verify its original schedule/timing settings
+   and repaired prompt. Retain any unresolved error explicitly; never claim restoration
+   or successful recovery without the corresponding provider evidence.
+
+Keep actual invocation identifiers, timestamps, recipient state, provider versions and
+maintenance evidence private. This procedure closes an empty abandoned invocation only;
+it is not research progress, publication, or authorization to send mail.
