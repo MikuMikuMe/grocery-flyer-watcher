@@ -1,4 +1,5 @@
 import json
+import copy
 import tempfile
 import unittest
 from datetime import date
@@ -86,7 +87,7 @@ class HandoffTests(unittest.TestCase):
             self.assertEqual(packet['comparison_status'],'initial_candidate_baseline')
             self.assertFalse(packet['gmail_authorized'])
             b['edition']={'starts_on':'2026-12-03','ends_on':'2026-12-09'}
-            b['offers'][0].update(price_field_cad='2.49',price_text='$2.49 each')
+            b['offers'][0].update(price_field_cad='2.49',price_text='$2.49 each',valid_from='2026-12-03',valid_to='2026-12-09')
             p,_=c.persist(b,root)
             packet=c.build_packet(root,p)
             self.assertEqual(packet['matched_rows'],1)
@@ -98,3 +99,177 @@ class HandoffTests(unittest.TestCase):
         self.assertIsNone(c.comparable_key(r))
         r['description']='300 g member price';self.assertIsNone(c.comparable_key(r))
         r['description']='300 g';r['price_field_cad']='3.99';self.assertIsNone(c.comparable_key(r))
+
+
+class SnapshotReconciliationTests(unittest.TestCase):
+    @staticmethod
+    def row(name='Example oranges', amount='2.99', **extra):
+        row={'name':name,'description':'3 lb','price_field_cad':amount,
+             'price_text':f'${amount} each','valid_from':None,'valid_to':None}
+        row.update(extra)
+        return row
+
+    @staticmethod
+    def batch(rows, starts='2026-11-26', ends='2026-12-02'):
+        batch=c.collect(TODAY,fixture)
+        batch['edition']={'starts_on':starts,'ends_on':ends}
+        batch['offers']=rows
+        return batch
+
+    def packet(self, root, rows):
+        current=self.batch(rows,'2026-12-03','2026-12-09')
+        path,_=c.persist(current,root)
+        return c.build_packet(root,path)
+
+    def assert_non_authorizing(self, packet):
+        self.assertEqual(packet['format'],'external-review-packet-v1')
+        for key in ('market_verified','coverage_complete','quality_authorized','publication_authorized','gmail_authorized'):
+            self.assertIs(packet[key],False)
+
+    def test_production_snapshots_reconcile_without_rewriting_history(self):
+        repository=Path(__file__).resolve().parents[1]
+        edition=repository/'data/external-candidates/food-basics/2026-11-26_2026-12-02'
+        hashes=('4c31fc043e7de44c030aa7942ee4f37413d4b693ff2152d3fae6219ecda02937',
+                '6fd2296f7f5d152b249ca3f743ad416a29edad263948c79880ff6f7286ffd3b9')
+        batches=[c.load_record(edition/(h+'.json')) for h in hashes]
+        self.assertEqual([len(b['offers']) for b in batches],[19,19])
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            paths=[c.persist(b,root)[0] for b in batches]
+            original={path:path.read_bytes() for path in paths}
+            current=copy.deepcopy(batches[1])
+            current['edition']={'starts_on':'2026-12-03','ends_on':'2026-12-09'}
+            for row in current['offers']:
+                if row['name']=='GREEN BEANS':
+                    row.update(price_field_cad='3.50',price_text='$3.50 each')
+            path,_=c.persist(current,root)
+            packet=c.build_packet(root,path)
+            expected=sorted(str(p.relative_to(root)) for p in paths)
+            self.assertEqual(packet['comparison_status'],'candidate_comparison_only')
+            self.assertEqual(packet['matched_rows'],8)
+            self.assertEqual(packet['prior_candidate_paths'],expected)
+            self.assertIsNone(packet['prior_candidate_path'])
+            self.assertEqual(packet['prior_candidate_conflicts'],[])
+            self.assertEqual(len(packet['candidate_price_changes']),1)
+            change=packet['candidate_price_changes'][0]
+            self.assertEqual((change['name'],change['previous_price_cad'],change['current_price_cad']),('green beans','3.88','3.50'))
+            self.assertEqual(change['prior_candidate_paths'],expected)
+            self.assert_non_authorizing(packet)
+            self.assertEqual({p:p.read_bytes() for p in paths},original)
+
+    def test_conflicting_prices_quarantine_only_the_affected_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            a,_=c.persist(self.batch([self.row(),self.row('Example apples','4.99')]),root)
+            b,_=c.persist(self.batch([self.row(amount='3.49'),self.row('Example apples','4.99')]),root)
+            packet=self.packet(root,[self.row(amount='2.49'),self.row('Example apples','3.99')])
+            self.assertEqual(packet['comparison_status'],'candidate_comparison_only')
+            self.assertEqual(packet['matched_rows'],1)
+            self.assertEqual([x['name'] for x in packet['candidate_price_changes']],['example apples'])
+            conflict=packet['prior_candidate_conflicts'][0]
+            self.assertEqual(conflict['name'],'example oranges')
+            self.assertEqual(conflict['reason'],'conflicting_candidate_prices')
+            self.assertEqual(conflict['observations'],[
+                {'price_cad':'2.99','candidate_paths':[str(a.relative_to(root))]},
+                {'price_cad':'3.49','candidate_paths':[str(b.relative_to(root))]}])
+            self.assert_non_authorizing(packet)
+
+    def test_intra_snapshot_conflict_is_not_lost_during_reconciliation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            c.persist(self.batch([self.row(),self.row(amount='3.49')]),root)
+            c.persist(self.batch([self.row()]),root)
+            packet=self.packet(root,[self.row(amount='2.49')])
+            self.assertEqual(packet['matched_rows'],0)
+            self.assertEqual(packet['candidate_price_changes'],[])
+            self.assertEqual(len(packet['prior_candidate_conflicts']),1)
+            self.assertEqual(len(packet['prior_candidate_conflicts'][0]['observations'][0]['candidate_paths']),2)
+
+    def test_missing_conditional_malformed_and_out_of_edition_rows_are_not_compared(self):
+        variants=[None,{},self.row(description=None),self.row(description='produce'),
+                  self.row(description='3 lb member price'),self.row(sale_story='when you buy 2'),
+                  self.row(price_text='$2.99 each / $1.99 member'),self.row(brand={}),
+                  self.row(valid_from='2026-11-01'),self.row(valid_to='2026-12-10'),
+                  self.row(valid_from='not-a-date'),self.row(valid_from=123)]
+        for row in variants:
+            with self.subTest(row=row),tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                c.persist(self.batch([row,self.row('Example apples','4.99')]),root)
+                packet=self.packet(root,[self.row(amount='2.49'),self.row('Example apples','3.99')])
+                self.assertEqual(packet['matched_rows'],1)
+                self.assertEqual([x['name'] for x in packet['candidate_price_changes']],['example apples'])
+                self.assert_non_authorizing(packet)
+
+    def test_source_scope_market_and_channel_must_match(self):
+        for field,value in [('market_lookup','Ottawa, Ontario, Canada'),('channel','online'),('scope','other-region')]:
+            with self.subTest(field=field),tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                old=self.batch([self.row()]);old[field]=value
+                c.persist(old,root)
+                packet=self.packet(root,[self.row(amount='2.49')])
+                self.assertEqual(packet['comparison_status'],'initial_candidate_baseline')
+                self.assertEqual(packet['prior_candidate_paths'],[])
+        for mutation in ('query','source_scope','different_family'):
+            with self.subTest(mutation=mutation),tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                old=self.batch([self.row()])
+                if mutation=='query':
+                    old['syndicated']['url']=old['syndicated']['url'].replace('K7L','K1A')
+                elif mutation=='source_scope':
+                    old['syndicated']['scope']='other-region'
+                else:
+                    old['grid']={'url':c.GRID,'scope':'featured_only_region_unverified'}
+                    del old['syndicated']
+                c.persist(old,root)
+                packet=self.packet(root,[self.row(amount='2.49')])
+                self.assertEqual(packet['matched_rows'],0)
+                self.assertEqual(packet['prior_candidate_paths'],[])
+
+    def test_mismatched_prior_edition_ranges_are_not_fused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            c.persist(self.batch([self.row()]),root)
+            c.persist(self.batch([self.row()],starts='2026-11-27'),root)
+            packet=self.packet(root,[self.row(amount='2.49')])
+            self.assertEqual(packet['comparison_status'],'ambiguous_previous_candidate_edition')
+            self.assertEqual(len(packet['prior_candidate_paths']),2)
+            self.assertEqual(packet['matched_rows'],0)
+            self.assertEqual(packet['candidate_price_changes'],[])
+            self.assert_non_authorizing(packet)
+
+    def test_malformed_prior_source_url_does_not_poison_valid_comparison(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            valid,_=c.persist(self.batch([self.row()]),root)
+            malformed=self.batch([self.row(amount='3.49')])
+            malformed['syndicated']['url']='https://['
+            c.persist(malformed,root)
+            packet=self.packet(root,[self.row(amount='2.49')])
+            self.assertEqual(packet['comparison_status'],'candidate_comparison_only')
+            self.assertEqual(packet['matched_rows'],1)
+            self.assertEqual(packet['prior_candidate_paths'],[str(valid.relative_to(root))])
+            self.assertEqual(packet['candidate_price_changes'][0]['previous_price_cad'],'2.99')
+            self.assert_non_authorizing(packet)
+
+    def test_same_overlapping_and_invalid_editions_do_not_supply_a_baseline(self):
+        variants=[('2026-12-03','2026-12-09'),('2026-11-27','2026-12-03'),
+                  ('2026-12-10','2026-12-16'),('2026-11-01','2026-12-02'),
+                  ('2026-12-02','2026-11-26')]
+        for starts,ends in variants:
+            with self.subTest(period=(starts,ends)),tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                c.persist(self.batch([self.row()],starts,ends),root)
+                packet=self.packet(root,[self.row(amount='2.49')])
+                self.assertEqual(packet['comparison_status'],'initial_candidate_baseline')
+                self.assertEqual(packet['prior_candidate_paths'],[])
+
+    def test_unmatched_rows_can_be_compared_without_inventing_removed_items(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            first,_=c.persist(self.batch([self.row(),self.row('Example apples','4.99')]),root)
+            second,_=c.persist(self.batch([self.row(),self.row('Example beans','3.99')]),root)
+            packet=self.packet(root,[self.row('Example apples','3.99'),self.row('Example beans','2.99'),self.row('New item','1.99')])
+            self.assertEqual(packet['matched_rows'],2)
+            self.assertEqual({r['name']:r['prior_candidate_paths'] for r in packet['candidate_price_changes']},
+                             {'example apples':[str(first.relative_to(root))],'example beans':[str(second.relative_to(root))]})
+            self.assert_non_authorizing(packet)

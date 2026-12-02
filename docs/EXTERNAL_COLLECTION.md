@@ -32,10 +32,20 @@ is not proof of live source access. Check actual commit and file before claiming
 
 The immutable `data/external-review/food-basics/<start>_<end>/<sha256>.json`
 packet references the candidate file and reports conservative comparison against a single
-prior same-source edition. Match exact name, description, brand and explicit unit only;
-exclude ambiguous or conditional prices, missing package sizes, conflicting duplicates and
-multiple prior candidate versions. A first baseline produces no price-drop claims. These
-are candidate comparisons, not verified savings or notification eligibility.
+prior edition with matching source, market, scope and channel provenance. Multiple immutable
+snapshots of that exact edition are reconciled by exact name, description, brand and explicit
+unit. A product observed at competing prices, even within one snapshot, is quarantined; other
+unambiguous products remain comparable. Missing/conditional prices, missing package sizes and
+item dates outside their edition remain excluded. Different source scopes or edition ranges
+are never fused. A missing product in a partial snapshot does not mean it expired or disappeared.
+
+Packets retain the v1 format and existing fields. `prior_candidate_paths` lists all selected
+prior snapshots; each candidate price change also names its supporting paths.
+`prior_candidate_conflicts` preserves competing prices and their source paths. The legacy
+`prior_candidate_path` remains populated for one snapshot and is null for several; no hash or
+latest-observation guess chooses a winner. Existing immutable packets are never overwritten.
+A first baseline produces no price-drop claims. These are candidate comparisons, not verified
+savings, complete coverage or notification eligibility; all authority flags remain false.
 
 ## Handoff and migration gates
 
