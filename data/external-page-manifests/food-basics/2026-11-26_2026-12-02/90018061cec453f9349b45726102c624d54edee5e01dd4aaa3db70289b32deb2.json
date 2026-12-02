@@ -1,0 +1,183 @@
+{
+  "archive_url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-november-26-to-december-22",
+  "bundle": {
+    "name": "food-basics-original-pages-46857941417-1",
+    "pages": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "run_attempt": 1,
+    "run_id": "46857941417"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-02",
+    "starts_on": "2026-11-26"
+  },
+  "format": "external-original-page-manifest-v1",
+  "gmail_authorized": false,
+  "inventory_observed_at": "2026-12-02T10:07:34.207577Z",
+  "inventory_sha256": "f065a4c8a417fce20e8521c42b1ace40e5f3bfe494c293757a285f43c137a97e",
+  "inventory_url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-november-26-to-december-22/all",
+  "market_verified": false,
+  "page_count": 19,
+  "pages": [
+    {
+      "acquisition": {
+        "acquired_at": "2026-12-02T10:07:34.120360Z",
+        "artifact": {
+          "member": "pages/0001-11a404fd52ce6520580749b958085e1d146ba280e4b7a22b4e9ba6524447196b.jpg",
+          "name": "food-basics-original-pages-46857941417-1",
+          "run_attempt": 1,
+          "run_id": "46857941417"
+        },
+        "byte_count": 2157561,
+        "content_sha256": "11a404fd52ce6520580749b958085e1d146ba280e4b7a22b4e9ba6524447196b",
+        "media_type": "image/jpeg"
+      },
+      "page_number": 1,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-1.jpg"
+    },
+    {
+      "acquisition": {
+        "acquired_at": "2026-12-02T10:07:34.477507Z",
+        "artifact": {
+          "member": "pages/0002-89dca382c6799d6c499d5affc205a71745052ed56009c6cfa1772519d9738801.jpg",
+          "name": "food-basics-original-pages-46857941417-1",
+          "run_attempt": 1,
+          "run_id": "46857941417"
+        },
+        "byte_count": 2465785,
+        "content_sha256": "89dca382c6799d6c499d5affc205a71745052ed56009c6cfa1772519d9738801",
+        "media_type": "image/jpeg"
+      },
+      "page_number": 2,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-2.jpg"
+    },
+    {
+      "acquisition": {
+        "acquired_at": "2026-12-02T10:07:34.628749Z",
+        "artifact": {
+          "member": "pages/0003-51ac7aa4beb983c186ac896bcd278f889502f5c3cb0ebdab57573b892f218e21.jpg",
+          "name": "food-basics-original-pages-46857941417-1",
+          "run_attempt": 1,
+          "run_id": "46857941417"
+        },
+        "byte_count": 1030382,
+        "content_sha256": "51ac7aa4beb983c186ac896bcd278f889502f5c3cb0ebdab57573b892f218e21",
+        "media_type": "image/jpeg"
+      },
+      "page_number": 3,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-3.jpg"
+    },
+    {
+      "acquisition": {
+        "acquired_at": "2026-12-02T10:07:34.724206Z",
+        "artifact": {
+          "member": "pages/0004-09707211c1e59c3c7c8873819332ca7f7f26c194393722ff290e79f7f31c4e88.jpg",
+          "name": "food-basics-original-pages-46857941417-1",
+          "run_attempt": 1,
+          "run_id": "46857941417"
+        },
+        "byte_count": 2158236,
+        "content_sha256": "09707211c1e59c3c7c8873819332ca7f7f26c194393722ff290e79f7f31c4e88",
+        "media_type": "image/jpeg"
+      },
+      "page_number": 4,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-4.jpg"
+    },
+    {
+      "acquisition": {
+        "acquired_at": "2026-12-02T10:07:34.979543Z",
+        "artifact": {
+          "member": "pages/0005-277b3b7a58ded5cfdf22181d520daedb76b70a988bb57fdb5d49b5a9c2a78117.jpg",
+          "name": "food-basics-original-pages-46857941417-1",
+          "run_attempt": 1,
+          "run_id": "46857941417"
+        },
+        "byte_count": 2334845,
+        "content_sha256": "277b3b7a58ded5cfdf22181d520daedb76b70a988bb57fdb5d49b5a9c2a78117",
+        "media_type": "image/jpeg"
+      },
+      "page_number": 5,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-5.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 6,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-6.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 7,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-7.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 8,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-8.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 9,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-9.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 10,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-10.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 11,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-11.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 12,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-12.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 13,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-13.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 14,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-14.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 15,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-15.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 16,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-16.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 17,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-17.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 18,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-18.jpg"
+    },
+    {
+      "acquisition": null,
+      "page_number": 19,
+      "source_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-19.jpg"
+    }
+  ],
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "recorded_at": "2026-12-02T10:07:34.980836Z",
+  "retailer_id": "food-basics"
+}

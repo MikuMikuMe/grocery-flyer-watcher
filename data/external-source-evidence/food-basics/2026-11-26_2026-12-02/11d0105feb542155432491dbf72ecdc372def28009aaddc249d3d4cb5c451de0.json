@@ -1,0 +1,21 @@
+{
+  "archive": {
+    "page_one_sha256": "11a404fd52ce6520580749b958085e1d146ba280e4b7a22b4e9ba6524447196b",
+    "page_one_url": "https://flyers.smartcanucks.ca/uploads/pages/306534/food-basics-flyer-november-26-to-december-22-1.jpg",
+    "sha256": "65ba6a6c8e528d49c9fb40e930e2453a237bf88608b306470c90a4b7b600d16c",
+    "url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-november-26-to-december-22"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-02",
+    "starts_on": "2026-11-26"
+  },
+  "format": "external-source-evidence-v1",
+  "gmail_authorized": false,
+  "market_verified": false,
+  "original_pages": {
+    "manifest_path": "data/external-page-manifests/food-basics/2026-11-26_2026-12-02/90018061cec453f9349b45726102c624d54edee5e01dd4aaa3db70289b32deb2.json",
+    "manifest_sha256": "90018061cec453f9349b45726102c624d54edee5e01dd4aaa3db70289b32deb2"
+  },
+  "retailer_id": "food-basics"
+}
