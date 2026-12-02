@@ -24,6 +24,14 @@ events and actual source/candidate/review files, SHA-256 filenames, edition,
 candidate reference, row count, and false authorization flags. A zero exit alone
 is insufficient. A nonzero exit or missing proof always remains failure.
 
+The production workflow also supplies `--require-source-artifacts`. That flag
+requires the real Actions acquisition context and the original-page handoff in
+the source record. The wrapper validates the referenced manifest and binds its
+edition, archive URL, page-1 URL and original page-1 hash to the source record.
+Older v1 records without that additive field remain readable. A manifest is
+metadata, not proof that its Actions artifact uploaded successfully or remains
+available; the reviewer must download and verify the actual image bundle.
+
 Each attempt produces a public, immutable `external-collection-health-v1` file:
 
 `data/external-health/food-basics/<UTC-finish-date>/<sha256>.json`
@@ -80,6 +88,196 @@ receipt is not remote persistence. Its output deliberately leaves
 advancement must be inspected independently. A healthy collector is not proof
 that the shopping review completed or an alert was sent.
 
+## Bounded stale-collection recovery
+
+`collection_recovery.py` is a standard-library decision helper for the **existing**
+collector. It does not dispatch a workflow, create a scheduler, change the hourly
+cron, update private task state, send mail or authorize publication. The native
+reviewer performs one actual connector dispatch only after the steps below.
+
+The helper re-executes `collection_health.assess` against the actual pinned
+repository bytes. It requires a fresh, complete observation of recent collector
+runs and all potentially active runs, plus freshly materialized private recovery
+history. Missing, corrupt, truncated or stale evidence blocks recovery rather than
+being treated as an empty history. Its observations expire after five minutes.
+
+The decision rules are:
+
+- A healthy collection needs no catch-up.
+- Any collector run in `queued`, `in_progress`, `waiting`, `pending` or `requested`
+  suppresses dispatch. This includes an older waiting run or one on another branch
+  of the same workflow because the workflow shares one concurrency group.
+- Any actual collector `workflow_dispatch` created within two hours suppresses
+  another dispatch, even if it failed. Unrelated CI runs do not count.
+- Before dispatch, create and independently read back one immutable **private**
+  intent. Its recovery key derives only from the public repository/workflow and
+  last successful acquisition time; it contains no recipient or private identity.
+- A missing response or timeout leaves that intent unresolved. An empty GitHub
+  run list is never permission to retry. Only an actual matching provider run,
+  named `Food Basics recovery <key>`, resolves the attempted dispatch.
+- At most one catch-up is attempted for a given last-successful-acquisition
+  episode. A failed catch-up without a newer successful acquisition requires a
+  private operational escalation, not another automatic attempt every hour.
+- A later successful acquisition permits a new recovery episode if collection
+  subsequently becomes unhealthy. Recovered freshness is not proof that future
+  cron invocations will occur; observe subsequent acquisitions separately.
+
+### Actual workflow observation
+
+Use the available connected GitHub GET for:
+
+`https://api.github.com/repos/MikuMikuMe/grocery-flyer-watcher/actions/runs?per_page=100&page=1`
+
+The repository-wide endpoint is supported by the native GitHub connector. Keep
+the complete returned JSON response, including `total_count` and every
+`workflow_runs` entry, unchanged in a private wrapper:
+
+```json
+{
+  "format": "github-collection-runs-observation-v1",
+  "observed_at": "ACTUAL_UTC_READ_TIME_ENDING_Z",
+  "requests": [
+    {
+      "url": "ACTUAL_REQUEST_URL",
+      "response": "REPLACE_WITH_THE_ACTUAL_RESPONSE_OBJECT"
+    }
+  ]
+}
+```
+
+The strings above are illustrative placeholders, not evidence. The helper checks
+the canonical repository ID and exact `.github/workflows/external-collection.yml`
+path before making collector decisions. Do not filter the response manually or
+substitute a CI run. The workflow-specific API endpoint is also accepted when a
+connector actually supports it.
+
+When `total_count` exceeds the returned rows, either fetch every page, or keep
+enough unfiltered first pages to cover the complete two-hour cooldown and also
+fetch complete status-filtered responses for **each** of `queued`, `in_progress`,
+`waiting`, `pending`, and `requested`. Use the same endpoint with
+`?per_page=100&status=STATUS&page=1` and paginate each response if necessary.
+Append those actual request/response pairs to `requests`. A recent first page by
+itself cannot exclude an older queued run. Inconsistent pagination or concurrent
+changes that produce conflicting run snapshots require a fresh observation.
+
+### Private attempt history
+
+Use the existing private runtime parent folder, **not** the research-receipts
+subfolder or a Git checkout. Freshly list it with full pagination and materialize
+every file ending `.collection-recovery.json` using the supported Library
+downloader. This includes intents, provider-run reconciliations and definitive
+pre-dispatch cancellations. An empty history must come from a real, complete,
+fresh listing.
+
+Create this wrapper from that actual listing and downloaded identity metadata:
+
+```json
+{
+  "format": "private-collection-recovery-history-v1",
+  "observed_at": "ACTUAL_UTC_LIST_TIME_ENDING_Z",
+  "directory_id": "ACTUAL_EXISTING_PARENT_DIRECTORY_ID",
+  "listing_complete": true,
+  "evidence_ref": "ACTUAL_LISTING_REFERENCE_OR_RETAINED_RAW_RESULT_HASH",
+  "files": [
+    {
+      "name": "ACTUAL_SHA256.collection-recovery.json",
+      "library_file_id": "ACTUAL_PROVIDER_FILE_ID",
+      "library_version_id": "ACTUAL_PROVIDER_VERSION"
+    }
+  ]
+}
+```
+
+For a genuinely empty complete listing, `files` is `[]`; do not create this
+wrapper from memory. The helper checks the exact downloaded provider ID and
+version xattrs, canonical bytes, content-addressed filename, target workflow and
+false authority flags. A listing version of `null` may be resolved only by the
+actual `user.library-file-version` metadata attached by the trusted downloader.
+Real version `0` is valid; missing evidence is never converted to zero.
+
+These offline checks cannot prove that the caller contacted a provider. Actual
+connector listing, upload and independent download evidence remain required.
+Never attach invented xattrs to an operational record to satisfy a check.
+
+### Plan, persist, recheck and dispatch once
+
+Use pinned `collection_recovery.py`, `collection_health.py` and
+`source_artifacts.py` together. Module execution and direct standalone execution
+are supported. The following paths are private examples:
+
+```sh
+python collection_recovery.py --root /private/pinned-public-repository \
+  --runs /private/actual-workflow-observation.json \
+  --attempts-dir /private/fresh-recovery-downloads \
+  --attempt-history /private/actual-recovery-history.json \
+  --write-records /private/new-recovery-records
+```
+
+Only `action=persist_intent_then_dispatch_once` proposes a new catch-up. Its
+`dispatch` object contains the exact arguments for the connected existing-workflow
+dispatcher: owner, repo, workflow filename, `ref=main` and `inputs.recovery_key`.
+`--write-records` creates local files with mode `0600`; `durable_saved` stays
+`false`. These local writes do not satisfy the provider persistence step.
+
+Upload the generated intent create-only to the existing private parent folder.
+If an upload result is uncertain, find the exact content hash once rather than
+creating another intent. Independently download the exact returned provider file
+ID, resolve its actual version, and compare the entire bytes. Freshly rebuild the
+complete attempt history and workflow observation **after** the intent save.
+Then, in the same invocation and before the first connector dispatch, run:
+
+```sh
+python collection_recovery.py --root /private/pinned-public-repository \
+  --runs /private/fresh-post-intent-workflows.json \
+  --attempts-dir /private/fresh-recovery-downloads \
+  --attempt-history /private/fresh-post-intent-history.json \
+  --first-dispatch-intent ACTUAL_INTENT_CONTENT_SHA256
+```
+
+Only `action=dispatch_once` permits proceeding with that one already-authorized
+collection call. This final check rejects an intent older than five minutes,
+requires post-intent provider observations and rechecks active runs, cooldown and
+the acquisition identity. If an active run appears, health changes or the intent
+expires, do not dispatch from the old plan.
+
+When the **owning invocation has made no dispatch call at all**, a suppressed
+first dispatch can be closed without leaving a permanent unresolved intent:
+
+```sh
+python collection_recovery.py --root /private/pinned-public-repository \
+  --runs /private/fresh-post-intent-workflows.json \
+  --attempts-dir /private/fresh-recovery-downloads \
+  --attempt-history /private/fresh-post-intent-history.json \
+  --cancel-before-dispatch-intent ACTUAL_INTENT_CONTENT_SHA256 \
+  --confirm-no-dispatch-call --write-records /private/new-recovery-records
+```
+
+This re-executes the final guard and only emits a cancellation for its actual
+pre-call suppression or expiry. Save and independently read back the immutable
+not-dispatched record before treating the intent as closed. It retains the
+original intent hash, guard digest, reason and time. It does not consume the
+episode's catch-up allowance, because no dispatch occurred. An assertion that no
+call occurred must be truthful and belongs only to the owning invocation;
+the offline helper cannot prove that the caller refrained from an external tool.
+
+**Never use cancellation or `--first-dispatch-intent` after a connector call was
+made, timed out, lost its response or has an uncertain outcome.** On later
+invocations, use ordinary planning and provider reconciliation. An unmatched
+intent then remains blocked. This blocks catch-up only; independent read-only
+research can continue under its existing rules. The helper has no provider
+credentials and cannot sandbox external tool calls; same-invocation one-call
+discipline remains the native executor's responsibility.
+
+After the one actual dispatch, freshly inspect GitHub. The matching real run
+must have the recovery key in its exact display title, the expected workflow,
+repository and main branch, and a creation time consistent with the intent.
+Ordinary planning emits `new_reconciliations`; persist and independently read
+back these immutable private records too. They bind the observed run to its
+intent so older resolved attempts remain known after they leave recent run lists.
+Run existence resolves dispatch acceptance only; actual acquisition health,
+artifact availability, repository persistence and review completion remain
+separate checks. None of these steps authorize an email.
+
 ## Validation
 
 `tests/test_collection_health.py` uses synthetic records and injected offline
@@ -88,3 +286,13 @@ retrievals, bad proofs, timestamp skew, immutable conflicts, and privacy schema.
 It never contacts a retailer or sends mail. A live workflow run is still needed
 to establish current source access, actual remote persistence, and the observed
 schedule cadence.
+
+`tests/test_collection_recovery.py` covers active and hidden waiting runs,
+repository-wide CI filtering, incomplete pagination, cooldown after failed manual
+attempts, actual zero-version metadata, uncertain dispatch, immutable intent and
+provider-run reconciliation, one-attempt-per-acquisition behavior, and the final
+fresh dispatch check. It also verifies that definitive pre-call cancellation
+does not block future recovery and cannot replace uncertain post-call handling.
+The tests never dispatch a real workflow. Live validation must use actual provider
+observations and must not manufacture stale health to force a recovery when the
+collector is already healthy.
