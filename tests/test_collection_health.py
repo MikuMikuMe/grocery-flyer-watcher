@@ -70,6 +70,27 @@ def collect(root, events, *, run_id="100", moment=NOW, returncode=0):
                      runner=runner_for(events, returncode), clock=lambda: next(times))
 
 
+def page_records(root, *, complete, run=100):
+    from test_source_artifacts import acquire, image, URL, URLS
+    path, manifest = acquire(root, root / f"bundle-{run}", run=run, limit=None if complete else 4)
+    events = records(root)
+    source = json.loads(Path(events[0]['path']).read_bytes())
+    source['archive'] = {'url': URL, 'page_one_url': URLS[1],
+                         'page_one_sha256': hashlib.sha256(image(1)).hexdigest()}
+    source['original_pages'] = {'manifest_path': path.relative_to(root).as_posix(),
+                                'manifest_sha256': path.stem}
+    events[0]['path'] = str(c.persist(source, root)[0])
+    candidate = json.loads(Path(events[1]['path']).read_bytes())
+    candidate['archive'] = source['archive']
+    candidate_path = c.persist(candidate, root)[0]
+    events[1]['path'] = str(candidate_path)
+    packet = json.loads(Path(events[2]['path']).read_bytes())
+    packet.update(candidate_path=candidate_path.relative_to(root).as_posix(),
+                  candidate_sha256=candidate_path.stem)
+    events[2]['path'] = str(c.persist(packet, root)[0])
+    return events, manifest
+
+
 class CollectionHealthTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -256,6 +277,55 @@ class CollectionHealthTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(receipt["failure_code"], "missing_source_handoff")
 
+    def test_production_requires_complete_edition_and_preserves_legacy_history(self):
+        from test_source_artifacts import START
+        events, _ = page_records(self.root, complete=False)
+        receipt, _, code = h.collect(self.root, '100', 1, 'schedule', COMMIT,
+                                     runner=runner_for(events), clock=lambda: START,
+                                     require_source_artifacts=True)
+        self.assertEqual(code, 2)
+        self.assertEqual(receipt['failure_code'], 'incomplete_source_handoff')
+        self.assertFalse(h.assess(self.root, START)['collection_healthy'])
+        # Old genuine source manifests and saved heartbeat history are readable.
+        self.assertIsNotNone(h.inspect_output(self.root, stdout(events), 0)['source_evidence'])
+
+    def test_complete_edition_health_binds_actual_run_and_acquisition_window(self):
+        from test_source_artifacts import START
+        events, manifest = page_records(self.root, complete=True)
+        times = iter([START, START + timedelta(seconds=2)])
+        receipt, _, code = h.collect(self.root, '100', 1, 'workflow_dispatch', COMMIT,
+                                     runner=runner_for(events), clock=lambda: next(times),
+                                     require_source_artifacts=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(manifest['bundle']['pages']), 19)
+        self.assertTrue(h.assess(self.root, START+timedelta(minutes=1))['collection_healthy'])
+        for identity, interval, failure in [
+                (('101', 1), (START, START+timedelta(seconds=2)), 'run_mismatch'),
+                (('100', 2), (START, START+timedelta(seconds=2)), 'run_mismatch'),
+                (('100', 1), (START+timedelta(hours=2), START+timedelta(hours=2, seconds=2)), 'time_mismatch')]:
+            with self.subTest(failure=failure, identity=identity), self.assertRaisesRegex(h.HealthError, failure):
+                h.inspect_output(self.root, stdout(events), 0, require_source_artifacts=True,
+                                 run_identity=identity, acquisition_interval=interval)
+        standalone = subprocess.run([sys.executable, '-I', h.__file__, 'assess', '--root', str(self.root),
+                                     '--now', h.iso(START+timedelta(minutes=1))],
+                                    capture_output=True, text=True, check=False)
+        self.assertEqual(standalone.returncode, 0, standalone.stdout+standalone.stderr)
+        self.assertTrue(json.loads(standalone.stdout)['collection_healthy'])
+        self.assertTrue(all(receipt[key] is False for key in h.AUTHORITY))
+
+    def test_page_failure_cannot_refresh_an_earlier_success(self):
+        from test_source_artifacts import START
+        events, _ = page_records(self.root, complete=True)
+        collect(self.root, events, moment=START)
+        failed, _, code = collect(self.root, [{'status': 'blocked', 'code': 'edition_byte_budget_exceeded'}],
+                                  run_id='101', moment=START+timedelta(hours=2), returncode=2)
+        self.assertEqual(code, 2)
+        self.assertEqual(failed['outcome'], 'failed')
+        status = h.assess(self.root, START+timedelta(hours=2, minutes=1))
+        self.assertFalse(status['collection_healthy'])
+        self.assertEqual(status['last_successful_acquisition_at'], h.iso(START+timedelta(seconds=2)))
+        self.assertEqual(status['latest_failure_code'], 'edition_byte_budget_exceeded')
+
     def test_real_manifest_is_bound_to_the_source_and_standalone_assessor_loads_it(self):
         from test_source_artifacts import acquire, image, URL, URLS, START
         path, manifest = acquire(self.root, self.root / "bundle")
@@ -279,7 +349,7 @@ class CollectionHealthTests(unittest.TestCase):
         events[2]["path"] = str(packet_path)
         receipt, _, code = collect(self.root, events, moment=START)
         self.assertEqual(code, 0)
-        standalone = subprocess.run([sys.executable, h.__file__, "assess", "--root", str(self.root),
+        standalone = subprocess.run([sys.executable, '-I', h.__file__, "assess", "--root", str(self.root),
                                      "--now", h.iso(START + timedelta(minutes=1))],
                                     capture_output=True, text=True, check=False)
         self.assertEqual(standalone.returncode, 0, standalone.stdout + standalone.stderr)

@@ -2,6 +2,7 @@ import json
 import copy
 import tempfile
 import unittest
+from unittest import mock
 from datetime import date
 from pathlib import Path
 from grocery_flyer_watch import external_collect as c
@@ -52,6 +53,31 @@ class CollectorTest(unittest.TestCase):
         with self.assertRaises(c.CollectorError): c.fetch('https://example.invalid/')
     def test_timestamp_timezone(self):
         self.assertEqual(c.datepart('2026-12-03T04:59:59Z'),'2026-12-02')
+
+    def test_response_byte_limit_and_slow_body_deadline(self):
+        class Response:
+            def __init__(self, raw, clock, delay=0):
+                self.raw, self.clock, self.delay, self.reads = raw, clock, delay, 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read1(self, size):
+                self.reads += 1
+                self.clock[0] += self.delay
+                out, self.raw = self.raw[:size], self.raw[size:]
+                return out
+        for raw, delay, code in [(b'x'*11, 0, 'invalid_response_size'),
+                                 (b'body', 2, 'edition_time_budget_exceeded')]:
+            with self.subTest(code=code):
+                clock = [0]
+                response = Response(raw, clock, delay)
+                with mock.patch.object(c.urllib.request, 'build_opener') as factory:
+                    factory.return_value.open.return_value = response
+                    with self.assertRaisesRegex(c.CollectorError, code):
+                        c.fetch(IMG, max_bytes=10, deadline=1, monotonic=lambda: clock[0])
+                    self.assertEqual(factory.return_value.open.call_args.kwargs['timeout'], 1)
+                self.assertEqual(response.reads, 1)
 
 class FallbackTests(unittest.TestCase):
     GRID=b'<h2>Top 20 Food Basics Meat, Produce &amp; Grocery Specials (Nov 26 - Dec 2)</h2><h3>Example oranges</h3><p>3 lb</p><span>$2.99 each</span><h3>Example bananas</h3><p>2/$5</p><h3>Example apples</h3><p>$1.99/lb</p><p>Avg. $2.99/lb</p><h2>Other flyers</h2><h3>Other</h3><p>$5.99 each</p>'
