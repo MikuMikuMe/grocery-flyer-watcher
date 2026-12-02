@@ -1,8 +1,27 @@
 # Grocery Flyer Watcher — agent handoff
 
-Read README.md, config/profiles.toml and every enabled profile/policy, automation/runbook.md,
-docs/DIGEST.md, docs/SOURCE_EVIDENCE.md, docs/GITHUB_STATE.md, docs/LIVE_DELIVERY_GATE.md,
-docs/QUALITY_GATE.md, docs/RUNTIME_RECOVERY.md, docs/MULTI_PROFILE.md and docs/PORTABILITY.md.
+## Connected research persistence (current)
+
+For safe read-only source research, follow `docs/RESEARCH_PROGRESS.md` and
+`automation/research-task-override.md` first. Private immutable research receipts,
+verified against actual provider readback, preserve bounded work independently of
+the legacy shared operation journal. An empty abandoned `RUN_STARTED` is not a
+prerequisite to reading sources or saving a new immutable private receipt. Do not
+recover or overwrite the shared journal without its actual required ownership
+evidence. Uncertain sends and unresolved external operations retain their existing
+reconciliation rules; receipts never authorize checkpoint mutation, publication or mail.
+
+The existing external Food Basics pilot is an explicitly authorized public-data
+collector, documented in `docs/EXTERNAL_COLLECTION.md`. The native task remains the
+sole personalized reviewer, private delivery-state owner and conditional Gmail sender.
+No additional scheduler or retailer migration is implied by these repairs.
+
+Establish initial policy familiarity from README.md, config/profiles.toml and every enabled
+profile/policy, automation/runbook.md, docs/DIGEST.md, docs/SOURCE_EVIDENCE.md,
+docs/GITHUB_STATE.md, docs/LIVE_DELIVERY_GATE.md, docs/QUALITY_GATE.md,
+docs/RUNTIME_RECOVERY.md, docs/MULTI_PROFILE.md and docs/PORTABILITY.md. On later runs,
+check the current registry and source catalog, then read changed or stage-relevant policies;
+reuse verified unchanged policy knowledge instead of rereading the entire set at startup.
 
 ## Source acceptance: finish the review using accessible advertisements
 

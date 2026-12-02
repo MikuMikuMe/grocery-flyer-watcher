@@ -8,7 +8,7 @@ and source URLs. The current price model supports **Canadian dollars only**.
 
 ## Notification policy: checks are not emails
 
-The existing six-hour schedule is a checking cadence, not an email frequency. Email
+The configured schedule is a checking cadence, not an email frequency. Email
 requires BOTH a verified advertised-offer change relative to an established baseline
 AND genuinely useful verified value, followed by validity and recipient-specific duplicate
 checks. Send once per qualifying change per authorized recipient. Practical everyday value
@@ -187,3 +187,11 @@ safe logging, interruptions, pipeline failures and existing no-duplicate deliver
 ### Evidence-first recovery for the native ChatGPT task
 
 The connected task can use the optional offline [advertising-fact ledger and work-ticket](docs/ADVERTISED_FACTS.md) to preserve actual factual product observations between hourly runs and to choose a finite next action. These modules do not scrape live sources or authorize publication/Gmail; the existing market, full-flyer, change/value, quality and separate-recipient safeguards still apply. They add no scheduler or sender.
+
+The current [private research receipt protocol](docs/RESEARCH_PROGRESS.md) saves bounded
+read-only work independently of legacy shared-journal recovery. Actual private upload and
+byte-exact readback are required before the next run uses a receipt. Local files, green CI
+and scheduler completion do not establish saved progress or a completed flyer review.
+The [Food Basics external pilot](docs/EXTERNAL_COLLECTION.md) retains immutable candidate
+snapshots and public acquisition health separately; candidate observations remain unverified
+until the native reviewer performs the source, market, coverage and quality checks.

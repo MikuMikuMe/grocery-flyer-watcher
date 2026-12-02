@@ -1,8 +1,28 @@
 # Repository-first connected runtime
 
-The native scheduled task remains the only scheduler, source investigator, decision maker,
-private checkpoint owner and conditional Gmail sender. This repository contains public code,
-policy, tests and verified advertising history, not operational journals or recipient state.
+The native scheduled task remains the sole personalized reviewer, private checkpoint owner
+and conditional Gmail sender. The separately authorized external Food Basics pilot collects
+public candidate evidence using its existing GitHub Actions workflow. This repository contains
+public code, policy, tests and advertising history, not private research journals or recipients.
+
+## Read-only work does not acquire the legacy journal
+
+Use `research_progress.py` and [RESEARCH_PROGRESS.md](RESEARCH_PROGRESS.md) for bounded,
+immutable PRIVATE research receipts. Save the exact receipt through the private provider,
+independently download it, and compare exact bytes before treating the work as resumable.
+An unsaved local receipt or a caller-created readback attestation is not provider proof.
+Resume only the matching retailer/edition/scope and evidence version; keep conflicts explicit.
+
+This path does not overwrite the shared journal, advance the native checkpoint, resolve an
+uncertain send, create a public assessment or authorize mail. Therefore an empty abandoned
+`RUN_STARTED` or missing writer evidence must not prevent this independent work. Existing
+mutation/recovery guards below still apply when that shared state actually needs changing.
+Do not repeat an identical recovery failure every run: retain the exact blocker, resume the
+next evidenced private research unit, and retry ownership recovery only after new evidence.
+
+Public collection health receipts measure actual acquisition times separately from candidate
+content changes. A successful no-change acquisition is fresh; an unchanged artifact alone
+does not prove a recent acquisition. Collection health does not establish reviewer completion.
 
 ## Offline controller
 

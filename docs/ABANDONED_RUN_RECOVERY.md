@@ -1,5 +1,15 @@
 # Executable startup and abandoned-run recovery
 
+## Scope: shared-state recovery only
+
+This procedure is required only before the corresponding shared journal mutation. It is
+not the startup procedure for read-only research. Follow `RESEARCH_PROGRESS.md` to resume
+or save immutable private research receipts without changing an abandoned journal. Missing
+`verified_no_other_writer` remains a real blocker for recovery; never default it to true.
+Do not retry the same inaccessible historical invocation or unchanged recovery rejection
+on every run. A later terminal invocation may provide supersession evidence, but does not
+by itself prove exclusive ownership. Preserve unresolved operations and delivery uncertainty.
+
 Use the pinned offline `runtime_controller.py` command `recover` to generate a single local bundle for startup or recovery. This is not a scheduler or a delivery authorizer. Follow the existing native continuation, evidence, quality, publication and recipient safeguards.
 
 The private request contains `action` (`start`, `recover_abandoned`, or `recover_start`), `expected_revision`, `checkpoint_sequence`, `verified_checkpoint`, `verified_no_other_writer`, and (for recovery) `verified_no_unresolved_delivery` and `latest_run` (actual native `id`, `recorded_status`, `scheduled_for`, `completed_at`, and `started_at` when available). For a new run include its unique `run_key`, actual `native_run_id` and `scheduled_for` if known, and actual UTC `observed_started_at` when either is unknown. Never substitute the previous invocation ID for the current one. Verify checkpoint schema, all native recipient uncertainty and single-writer evidence before making attestations. If they are unknown, stop unsafe recovery. Do not use recovery for PENDING, IN_PROGRESS, RESULT_SAVED or COMMITTED states; follow existing operation-specific reconciliation. A strictly later completed native record establishes supersession for an empty old run only with verified checkpoint and no other active writer; the old historical outcome remains unknown. When native identity/schedule was not exposed, require a later native start timestamp than the recorded local observation. Preserve exact prior outcome when known separately in history; do not infer success from scheduler completion.
