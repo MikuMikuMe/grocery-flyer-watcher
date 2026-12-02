@@ -70,33 +70,51 @@ family with contiguous logical page numbers. Navigation positions such as
 `/single/18` are zero-based positions, not a flyer page count. A discovered 19-page
 inventory therefore includes logical page 19. Page count is never hard-coded.
 
-Each run reacquires the already-required first page plus at most four additional
-original pages. Additional pages are selected in this order: explicitly requested
-pages, pages whose bytes have never been acquired, then the oldest actual page
-acquisitions. The six-hour evidence window is measured from each JPEG's retrieval
-time. A 19-page edition is initially covered in five ordinary hourly runs; the
-rotation refreshes the older pages rather than repeatedly selecting pages 2–5.
-This is a throughput bound under hourly execution, not a claim that cron runs are
-guaranteed or that acquired pages have been visually reviewed.
+Each production invocation reacquires **every original page in the complete finite
+edition**, including unchanged images. Explicitly requested pages are fetched first
+after page 1; all remaining pages are still fetched in that same invocation. A
+19-page edition therefore needs one successful invocation to acquire a complete
+fresh set, including when it is triggered by the two-hour guarded recovery path.
+The six-hour evidence window remains measured from each JPEG's actual retrieval
+time. Acquiring all original bytes does not establish visual review or authority.
+
+The operation has explicit bounds: at most **64 logical pages**, **8 MiB per image**,
+and **128 MiB of image bytes for the edition**. A **300-second acquisition budget**
+is checked before and after requests, between response chunks, and during artifact
+writes. Requests use a maximum 15-second socket timeout, shortened to the remaining
+budget at connection time. The health wrapper also enforces a separate **hard
+360-second process timeout**, so a blocked or slowly streaming request cannot keep
+the collector running indefinitely. Exceeding either bound produces a failed health
+receipt. No complete manifest is published after a missing page, invalid image,
+byte-budget failure, or expired acquisition budget. Existing history is retained.
 
 Only a small immutable public metadata file is committed:
 
 `data/external-page-manifests/food-basics/<start>_<end>/<sha256>.json`
 
-It contains the edition, observed inventory URL and HTML hash, all actual original
+New manifests use `external-original-page-manifest-v2`. They contain the edition,
+observed inventory URL and HTML hash, all actual original
 URLs, and each acquired page's byte count, SHA-256, true acquisition timestamp and
-GitHub run/artifact/member reference. An unacquired page has `acquisition: null`.
+GitHub run/artifact/member reference. A v2 manifest requires every page to belong to
+the current run's artifact and to fit the bounded acquisition window. Historical v1
+manifests remain readable, including their `acquisition: null` entries and references
+to earlier bounded artifacts. They are not rewritten or upgraded by assertion.
 The source-evidence record adds an `original_pages` reference to this manifest;
 the existing candidate/archive format and comparison semantics remain unchanged.
 All market, coverage, quality, publication and mail authority flags remain false.
 
 Original JPEGs are **not committed to Git**. They are saved unchanged, alongside
 the exact manifest, in an Actions artifact named
-`food-basics-original-pages-<actual-run-id>-<actual-run-attempt>`. Each page is
-bounded to 8 MiB and a bundle contains at most five pages. Artifacts are retained
-for 30 days. Upload succeeds before the workflow pushes a manifest that refers
+`food-basics-original-pages-<actual-run-id>-<actual-run-attempt>`. A new bundle contains
+the complete edition within the bounds above; a historical v1 bundle still contains
+at most five pages. Artifacts are retained for 30 days. Upload succeeds before the
+workflow pushes a manifest that refers
 to that bundle. An artifact upload does not prove the metadata push succeeded;
-the native reviewer must pin and verify the real remote commit independently.
+the native reviewer must pin and verify the real remote commit independently. The
+production health verifier requires a complete v2 handoff, binds its run and attempt
+to the real invocation, and checks every image, inventory and manifest timestamp
+against that invocation's acquisition interval. Replaying an older complete artifact
+cannot produce a fresh successful heartbeat. Legacy saved health remains readable.
 
 ### Native consumption without retailer DNS
 
@@ -132,8 +150,9 @@ the native reviewer must pin and verify the real remote commit independently.
    review and all downstream quality checks remain the native reviewer's work.
 
 If the provider reports an expired, deleted or missing artifact, preserve that
-blocker. A bounded dispatch of the existing collection workflow can request the
-missing original pages with `source_pages`, such as `3,4` (at most four numbers).
+blocker. A bounded dispatch of the existing collection workflow refreshes the
+complete edition. Its backward-compatible `source_pages` input, such as `3,4`
+(at most four numbers), only prioritizes those pages within that complete fetch.
 That produces a new actual acquisition and artifact; a copied image or changed
 timestamp is not recovery. Apply the existing deduplicated dispatch policy before
 requesting a catch-up. The optional `recovery_key` is a 32-character public hex
@@ -143,4 +162,6 @@ Neither input creates another schedule or authorizes publication or mail.
 The legacy standalone collector still supports candidate-only acquisition when
 all Actions metadata is absent. Partial Actions metadata fails closed. The live
 workflow invokes `--require-source-artifacts`, so a misconfigured runner cannot
-silently fall back to that legacy path.
+silently fall back to candidate-only acquisition or a partial v1 handoff. The explicit
+legacy batch API remains available for reproducing and validating historical v1
+records; the production path always uses complete-edition acquisition.

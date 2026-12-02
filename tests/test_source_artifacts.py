@@ -25,13 +25,13 @@ def image(number):
     return b'\xff\xd8\xff' + (f'fixture original page {number} '.encode() * number)
 
 
-def acquire(root, batch, when=START, urls=None, get=None, run=100):
+def acquire(root, batch, when=START, urls=None, get=None, run=100, limit=a.MAX_ADDITIONAL_PAGES, **options):
     urls = urls or URLS
     return a.acquire(root, batch, archive_url=URL, edition=EDITION, inventory_url=URL+'/all',
                      inventory_raw=ALL, inventory_observed_at=a.iso(when), urls=urls,
                      page_one_bytes=image(1), page_one_acquired_at=a.iso(when),
                      get=get or (lambda u: image(next(n for n, v in urls.items() if v == u))),
-                     run_id=str(run), run_attempt=1, clock=lambda: when)
+                     run_id=str(run), run_attempt=1, clock=lambda: when, limit=limit, **options)
 
 
 def zip_bundle(directory, path, mutate=None, extras=None):
@@ -63,8 +63,9 @@ class InventoryAndAcquisitionTest(unittest.TestCase):
             manifest = a.validate_manifest(root, evidence['original_pages']['manifest_path'])
             self.assertEqual(manifest['page_count'], 19)
             self.assertEqual([p['page_number'] for p in manifest['pages']], list(range(1, 20)))
-            self.assertEqual(manifest['bundle']['pages'], [1, 2, 3, 4, 5])
-            self.assertEqual(sum(url in URLS.values() for url in calls), 5)
+            self.assertEqual(manifest['format'], a.FORMAT)
+            self.assertEqual(manifest['bundle']['pages'], list(range(1, 20)))
+            self.assertEqual(sum(url in URLS.values() for url in calls), 19)
             self.assertEqual(evidence['archive']['page_one_sha256'], c.digest(image(1)))
             self.assertTrue((root/'bundle/manifest.json').is_file())
 
@@ -79,6 +80,7 @@ class InventoryAndAcquisitionTest(unittest.TestCase):
                                       artifact_dir=Path(d)/'bundle', run_id='100', run_attempt=1)
 
     def test_forward_progress_reaches_page19_and_refreshes_fairly(self):
+        # Legacy bounded manifests remain readable and reproducible.
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             batches = []
@@ -137,6 +139,118 @@ class InventoryAndAcquisitionTest(unittest.TestCase):
                         mock.patch.object(c,'collect',return_value=batch), contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(c.main(), expected)
                     self.assertEqual(acquire_mock.call_count, int(expected==0))
+
+
+class CompleteEditionTest(unittest.TestCase):
+    def test_one_invocation_acquires_and_refreshes_all19_with_legacy_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            legacy_path, legacy = acquire(root, root/'legacy')
+            legacy_bytes = legacy_path.read_bytes()
+            self.assertEqual(legacy['format'], a.LEGACY_FORMAT)
+            called = []
+            def get(url):
+                n = next(n for n, u in URLS.items() if u == url)
+                called.append(n)
+                return image(n)
+            for run, hours in [(101, 2), (102, 4)]:
+                when = START + timedelta(hours=hours)
+                called.clear()
+                path, manifest = acquire(root, root/str(run), when, get=get, run=run,
+                                         limit=None, requested=[19])
+                self.assertEqual(manifest['format'], a.FORMAT)
+                self.assertEqual(manifest['bundle']['pages'], list(range(1, 20)))
+                self.assertEqual(called[0], 19)
+                self.assertEqual(sorted(called), list(range(2, 20)))
+                self.assertEqual(len(called), 18)
+                for page in manifest['pages']:
+                    self.assertEqual(page['acquisition']['acquired_at'], a.iso(when))
+                    self.assertEqual(page['acquisition']['artifact']['run_id'], str(run))
+                    self.assertEqual(page['acquisition']['content_sha256'], a.digest(image(page['page_number'])))
+                self.assertEqual(a.read_manifest(path), manifest)
+                for key in a.AUTHORITY:
+                    self.assertIs(manifest[key], False)
+            self.assertEqual(legacy_path.read_bytes(), legacy_bytes)
+
+    def test_page_failure_never_publishes_partial_full_edition(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            old_path, _ = acquire(root, root/'old')
+            before = old_path.read_bytes()
+            def get(url):
+                n = next(n for n, u in URLS.items() if u == url)
+                if n == 10:
+                    raise OSError('synthetic page outage')
+                return image(n)
+            with self.assertRaises(OSError):
+                acquire(root, root/'failed', START+timedelta(hours=2), get=get, run=101, limit=None)
+            self.assertFalse((root/'failed/manifest.json').exists())
+            self.assertEqual(list((root/'data').rglob('*.json')), [old_path])
+            self.assertEqual(old_path.read_bytes(), before)
+
+    def test_total_byte_and_elapsed_budgets_fail_without_handoff(self):
+        for budget in ('bytes', 'time'):
+            with self.subTest(budget=budget), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                elapsed = [0]
+                def get(url):
+                    n = next(n for n, u in URLS.items() if u == url)
+                    if budget == 'time':
+                        elapsed[0] += 110
+                    return image(n)
+                with mock.patch.object(a, 'MAX_EDITION_BYTES', 250 if budget == 'bytes' else a.MAX_EDITION_BYTES):
+                    with self.assertRaisesRegex(a.ArtifactError, f'edition_{"byte" if budget == "bytes" else "time"}_budget_exceeded'):
+                        acquire(root, root/'failed', get=get, limit=None, monotonic=lambda: elapsed[0])
+                self.assertFalse((root/'failed/manifest.json').exists())
+                self.assertFalse(list((root/'data').rglob('*.json')))
+
+    def test_inventory_larger_than_limit_is_rejected_not_truncated(self):
+        raw = ALL + f'<img src="{URLS[1].replace("-1.jpg", "-65.jpg")}">'.encode()
+        with self.assertRaisesRegex(c.CollectorError, 'excessive_original_pages'):
+            c.page_urls(raw)
+
+    def test_v2_rejects_partial_cached_or_over_budget_edition_claim(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _, legacy = acquire(root, root/'legacy')
+            partial = copy.deepcopy(legacy)
+            partial['format'] = a.FORMAT
+            with self.assertRaisesRegex(a.ArtifactError, 'incomplete_edition_bundle'):
+                a.validate_value(partial)
+            _, full = acquire(root, root/'full', limit=None, run=101)
+            old = copy.deepcopy(full)
+            old['pages'][10]['acquisition']['acquired_at'] = a.iso(START-timedelta(minutes=6))
+            with self.assertRaisesRegex(a.ArtifactError, 'window_exceeded'):
+                a.validate_value(old)
+            oversized = copy.deepcopy(full)
+            for page in oversized['pages']:
+                page['acquisition']['byte_count'] = a.MAX_PAGE_BYTES
+            with self.assertRaisesRegex(a.ArtifactError, 'byte_budget_exceeded'):
+                a.validate_value(oversized)
+
+    def test_existing_artifact_directory_is_not_mixed_with_another_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _, first = acquire(root, root/'bundle', limit=None)
+            original = (root/'bundle/manifest.json').read_bytes()
+            with self.assertRaisesRegex(a.ArtifactError, 'artifact_output_exists'):
+                acquire(root, root/'bundle', START+timedelta(hours=2), run=101, limit=None)
+            self.assertEqual((root/'bundle/manifest.json').read_bytes(), original)
+            self.assertEqual(a.validate_value(json.loads(original)), first)
+
+    def test_full_bundle_extracts_last_page_and_checks_unselected_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _, manifest = acquire(root, root/'bundle', limit=None)
+            archive = zip_bundle(root/'bundle', root/'full.zip')
+            result = a.verify_bundle(manifest, archive, root/'review', [9, 19])
+            self.assertEqual([Path(p['path']).read_bytes() for p in result['pages']], [image(9), image(19)])
+            self.assertTrue(all(p['acquired_at'] == a.iso(START) for p in result['pages']))
+            tampered = zip_bundle(root/'bundle', root/'bad.zip', mutate=lambda name, raw:
+                                  raw[:-1]+b'X' if name.startswith('pages/0019-') else raw)
+            with self.assertRaisesRegex(a.ArtifactError, 'digest_mismatch'):
+                a.verify_bundle(manifest, tampered, root/'bad-review', [3])
+            self.assertFalse((root/'bad-review').exists())
 
 
 class ArtifactConsumerTest(unittest.TestCase):

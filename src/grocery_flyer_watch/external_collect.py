@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,7 +24,7 @@ QUERY = '?locale=en-ca&postal_code=K7L'
 MAX_BYTES = 12_000_000
 PILOT = 'food-basics'
 SHA = re.compile(r'[a-f0-9]{64}\Z')
-PAGE = re.compile(r'/uploads/pages/[0-9]+/[a-zA-Z0-9_-]+-([1-9][0-9]?)\.jpg\Z')
+PAGE = re.compile(r'/uploads/pages/[0-9]+/[a-zA-Z0-9_-]+-([1-9][0-9]{0,3})\.jpg\Z')
 DATES = re.compile(r'\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), ([A-Z][a-z]{2} \d{1,2}, \d{4})\s*[-–]\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), ([A-Z][a-z]{2} \d{1,2}, \d{4})')
 
 class CollectorError(ValueError):
@@ -38,16 +39,32 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fetch(url):
+def fetch(url, *, max_bytes=MAX_BYTES, deadline=None, monotonic=time.monotonic):
     p = urllib.parse.urlsplit(url)
     if p.scheme != 'https' or p.netloc not in {'flyers.smartcanucks.ca', 'backflipp.wishabi.com', 'www.weeklyflyer.com'} or p.fragment:
         raise CollectorError('source_not_allowlisted')
+    if type(max_bytes) is not int or not 0 < max_bytes <= MAX_BYTES:
+        raise CollectorError('invalid_response_limit')
+    def remaining():
+        left = 15 if deadline is None else deadline - monotonic()
+        if left <= 0:
+            raise CollectorError('edition_time_budget_exceeded')
+        return min(15, left)
     req = urllib.request.Request(url, headers={'User-Agent': 'GroceryFlyerWatcher/1.0 public flyer research', 'Accept': 'application/json,text/html,image/jpeg'})
-    with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as response:
-        raw = response.read(MAX_BYTES + 1)
-        if not raw or len(raw) > MAX_BYTES:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=remaining()) as response:
+        # read1 performs at most one buffered/raw read. Check a slow response
+        # between chunks; collection_health also enforces a hard process timeout.
+        raw = bytearray()
+        while len(raw) <= max_bytes:
+            remaining()
+            chunk = response.read1(min(64 * 1024, max_bytes + 1 - len(raw)))
+            remaining()
+            if not chunk:
+                break
+            raw.extend(chunk)
+        if not raw or len(raw) > max_bytes:
             raise CollectorError('invalid_response_size')
-        return raw
+        return bytes(raw)
 
 
 class Links(HTMLParser):
@@ -91,10 +108,11 @@ def page_urls(raw):
         m = PAGE.fullmatch(p.path)
         if p.scheme == 'https' and p.netloc == 'flyers.smartcanucks.ca' and not p.query and not p.fragment and m:
             n = int(m.group(1))
-            if n <= 64:
-                if n in result and result[n] != u:
-                    raise CollectorError('conflicting_page_urls')
-                result[n] = u
+            if n > 64:
+                raise CollectorError('excessive_original_pages')
+            if n in result and result[n] != u:
+                raise CollectorError('conflicting_page_urls')
+            result[n] = u
     return result
 
 
@@ -169,6 +187,22 @@ def extract_candidates(raw, starts, ends):
 
 def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
                     run_id=None, run_attempt=None, requested_pages=None):
+    deadline = None
+    if artifact_root is not None:
+        from . import source_artifacts
+        deadline = time.monotonic() + source_artifacts.MAX_ACQUISITION_SECONDS
+        original_get = get
+        def bounded_get(url):
+            if time.monotonic() >= deadline:
+                raise CollectorError('edition_time_budget_exceeded')
+            limit = source_artifacts.MAX_PAGE_BYTES if urllib.parse.urlsplit(url).path.endswith('.jpg') else MAX_BYTES
+            response = original_get(url, max_bytes=limit, deadline=deadline) if original_get is fetch else original_get(url)
+            if time.monotonic() >= deadline:
+                raise CollectorError('edition_time_budget_exceeded')
+            if not isinstance(response, bytes) or not response or len(response) > limit:
+                raise CollectorError('invalid_response_size')
+            return response
+        get = bounded_get
     index_url = ARCHIVE+'/food-basics-canada'
     index = get(index_url)
     chosen = None
@@ -195,7 +229,6 @@ def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
             'archive':{'url':url,'sha256':digest(raw),'page_one_url':pages[1],'page_one_sha256':digest(image)},
             'market_verified':False,'coverage_complete':False,'gmail_authorized':False}
     if artifact_root is not None:
-        from . import source_artifacts
         artifact_root = Path(artifact_root).resolve()
         acquired_at = source_artifacts.iso(source_artifacts.utcnow())
         inventory_url = url + '/all'
@@ -214,7 +247,8 @@ def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
                 inventory_url=inventory_url, inventory_raw=inventory_raw,
                 inventory_observed_at=inventory_observed_at, urls=inventory,
                 page_one_bytes=image, page_one_acquired_at=acquired_at, get=get,
-                run_id=run_id, run_attempt=run_attempt, requested=requested_pages)
+                run_id=run_id, run_attempt=run_attempt, requested=requested_pages,
+                deadline=deadline)
         except source_artifacts.ArtifactError as exc:
             raise CollectorError(str(exc)) from exc
         evidence['original_pages'] = {'manifest_path': str(manifest_path.relative_to(artifact_root)),

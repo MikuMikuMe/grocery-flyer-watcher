@@ -9,7 +9,7 @@ on:
         default: ''
         type: string
       source_pages:
-        description: 'Optional original page numbers to reacquire, comma separated, at most four'
+        description: 'Optional first-fetch priority, comma separated, at most four; every original page is refreshed'
         required: false
         default: ''
         type: string
@@ -62,14 +62,24 @@ jobs:
           PYTHONPATH=src python -m grocery_flyer_watch.collection_health collect
           --output "$RUNNER_TEMP/food-basics-collection-health.json"
           --require-source-artifacts
-      - name: Locate completed original-page handoff
+      - name: Validate completed full-edition handoff
         id: original_pages
         if: always() && steps.acquisition.outcome != 'skipped'
         run: |
-          python - <<'PY'
-          import os
+          PYTHONPATH=src python - <<'PY'
+          import json, os
           from pathlib import Path
-          ready = (Path(os.environ['RUNNER_TEMP']) / 'food-basics-original-pages' / 'manifest.json').is_file()
+          from grocery_flyer_watch import source_artifacts
+          path = Path(os.environ['RUNNER_TEMP']) / 'food-basics-original-pages' / 'manifest.json'
+          ready = path.is_file()
+          if ready:
+              assert path.stat().st_size <= source_artifacts.MAX_MANIFEST_BYTES, 'oversized source manifest'
+              raw = path.read_bytes()
+              manifest = source_artifacts.validate_value(json.loads(raw))
+              assert manifest['format'] == source_artifacts.FORMAT, 'incomplete source edition'
+              assert raw == source_artifacts.canonical(manifest), 'noncanonical source manifest'
+              assert manifest['bundle']['run_id'] == os.environ['GITHUB_RUN_ID'], 'wrong source run'
+              assert manifest['bundle']['run_attempt'] == int(os.environ['GITHUB_RUN_ATTEMPT']), 'wrong source attempt'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f"ready={str(ready).lower()}\n")
           PY
@@ -84,7 +94,7 @@ jobs:
           compression-level: 0
           retention-days: 30
       - name: Persist only immutable public collection records
-        if: always() && steps.acquisition.outcome != 'skipped' && (steps.original_pages.outputs.ready != 'true' || steps.page_upload.outcome == 'success')
+        if: always() && steps.acquisition.outcome != 'skipped' && (steps.original_pages.outputs.ready == 'false' || steps.page_upload.outcome == 'success')
         run: |
           set -eu
           # Only explicitly approved data paths are written; no private/runtime state.

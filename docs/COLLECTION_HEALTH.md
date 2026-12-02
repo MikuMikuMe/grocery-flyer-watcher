@@ -25,10 +25,13 @@ candidate reference, row count, and false authorization flags. A zero exit alone
 is insufficient. A nonzero exit or missing proof always remains failure.
 
 The production workflow also supplies `--require-source-artifacts`. That flag
-requires the real Actions acquisition context and the original-page handoff in
-the source record. The wrapper validates the referenced manifest and binds its
-edition, archive URL, page-1 URL and original page-1 hash to the source record.
-Older v1 records without that additive field remain readable. A manifest is
+requires the real Actions acquisition context and a complete v2 original-page
+handoff in the source record. The wrapper validates every enumerated page and
+binds its acquisition time, run and attempt to the actual collector invocation.
+It also binds the edition, archive URL, page-1 URL and original page-1 hash to
+the source record. Partial acquisitions and replayed older bundles cannot become
+a new successful full-edition receipt. Historical v1 records and artifacts remain
+readable. A manifest is
 metadata, not proof that its Actions artifact uploaded successfully or remains
 available; the reviewer must download and verify the actual image bundle.
 
@@ -168,6 +171,15 @@ every file ending `.collection-recovery.json` using the supported Library
 downloader. This includes intents, provider-run reconciliations and definitive
 pre-dispatch cancellations. An empty history must come from a real, complete,
 fresh listing.
+
+The executable `private_persistence.py recovery-history` procedure performs this
+sequence using the current installed Library skill and the exact parent-folder
+path and ID. Use its returned attempts directory and attempt-history wrapper
+directly. For intents, reconciliations and cancellations, use its `save-recovery`
+command to save once and independently verify the provider record. See
+RESEARCH_PROGRESS.md for common arguments, capability preflight and uncertain
+create handling. Saving a recovery record never authorizes dispatch; the final
+fresh guard below remains mandatory.
 
 Create this wrapper from that actual listing and downloaded identity metadata:
 

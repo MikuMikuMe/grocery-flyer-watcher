@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -110,7 +111,8 @@ def relative_record(root, value):
     return relative, path, match
 
 
-def verified_record(root, event, status):
+def verified_record(root, event, status, *, require_complete=False, run_identity=None,
+                    acquisition_interval=None):
     kind, expected_format = RECORDS[status]
     if type(event.get("new")) is not bool or event.get("gmail_authorized") is not False:
         raise HealthError("invalid_collector_event")
@@ -150,14 +152,32 @@ def verified_record(root, event, status):
             raise HealthError("source_handoff_identity_mismatch")
         try:
             try:
-                from .source_artifacts import validate_manifest
+                from . import source_artifacts
             except ImportError:  # Pinned standalone helpers in the native executor.
-                from source_artifacts import validate_manifest
-            manifest = validate_manifest(root, root / expected)
+                # Explicit adjacent loading also works with Python -I, whose
+                # isolated mode intentionally excludes the script directory.
+                spec = importlib.util.spec_from_file_location(
+                    "grocery_source_artifacts", Path(__file__).resolve().with_name("source_artifacts.py"))
+                source_artifacts = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(source_artifacts)
+            manifest = source_artifacts.validate_manifest(root, root / expected)
         except (ValueError, OSError) as exc:
             raise HealthError("invalid_source_handoff") from exc
         if manifest.get("edition") != scope:
             raise HealthError("source_handoff_edition_mismatch")
+        if require_complete and manifest["format"] != source_artifacts.FORMAT:
+            raise HealthError("incomplete_source_handoff")
+        if manifest["format"] == source_artifacts.FORMAT:
+            # A new successful heartbeat must not replay another run's complete
+            # artifact or re-date old original bytes. Legacy history stays valid.
+            if run_identity is not None and (manifest["bundle"]["run_id"], manifest["bundle"]["run_attempt"]) != run_identity:
+                raise HealthError("source_handoff_run_mismatch")
+            if acquisition_interval is not None:
+                started, finished = acquisition_interval
+                observed = [manifest["inventory_observed_at"], manifest["recorded_at"]] + [
+                    p["acquisition"]["acquired_at"] for p in manifest["pages"]]
+                if any(not started <= timestamp(value) <= finished for value in observed):
+                    raise HealthError("source_handoff_time_mismatch")
         first_page = manifest["pages"][0]
         if manifest["archive_url"] != record["archive"]["url"] or \
                 first_page["source_url"] != record["archive"]["page_one_url"] or \
@@ -167,7 +187,8 @@ def verified_record(root, event, status):
     return ref, record
 
 
-def inspect_output(root, stdout, returncode, *, require_source_artifacts=False):
+def inspect_output(root, stdout, returncode, *, require_source_artifacts=False,
+                   run_identity=None, acquisition_interval=None):
     """Validate actual collector output and bytes. A successful exit alone is insufficient."""
     if not isinstance(stdout, str) or len(stdout) > 1_000_000:
         raise HealthError("invalid_collector_output")
@@ -207,7 +228,9 @@ def inspect_output(root, stdout, returncode, *, require_source_artifacts=False):
     records = {}
     scope = None
     for status in order:
-        refs[status], records[status] = verified_record(root, found[status], status)
+        refs[status], records[status] = verified_record(
+            root, found[status], status, require_complete=require_source_artifacts and returncode == 0,
+            run_identity=run_identity, acquisition_interval=acquisition_interval)
         current_scope = records[status]["edition"]
         if scope is not None and current_scope != scope:
             raise HealthError("inconsistent_editions")
@@ -352,7 +375,10 @@ def verify_success_references(root, receipt):
         if field == "candidate":
             event["offers"] = ref["rows"]
         events.append(event)
-    inspect_output(root, "\n".join(json.dumps(value) for value in events), 0)
+    inspect_output(root, "\n".join(json.dumps(value) for value in events), 0,
+                   run_identity=(receipt["run_id"], receipt["run_attempt"]),
+                   acquisition_interval=(timestamp(receipt["acquisition_started_at"]),
+                                         timestamp(receipt["acquisition_finished_at"])))
 
 
 def persist_receipt(root, receipt):
@@ -388,6 +414,7 @@ def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subproc
         **dict.fromkeys(AUTHORITY, False),
     }
     validate_receipt(receipt)
+    finished = None
     try:
         command = [sys.executable, "-m", "grocery_flyer_watch.external_collect", "--root", str(root)]
         if require_source_artifacts:
@@ -396,9 +423,11 @@ def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subproc
             command,
             cwd=root, capture_output=True, text=True, timeout=360, check=False,
         )
+        finished = clock()
         receipt["collector_exit_code"] = process.returncode
         proof = inspect_output(root, process.stdout, process.returncode,
-                               require_source_artifacts=require_source_artifacts)
+                               require_source_artifacts=require_source_artifacts,
+                               run_identity=(run_id, run_attempt), acquisition_interval=(started, finished))
         receipt.update(proof)
         if process.returncode == 0:
             changed = any(proof[key]["new"] for key in ("source_evidence", "candidate", "review_packet"))
@@ -413,7 +442,7 @@ def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subproc
         receipt["failure_code"] = "collector_start_failed"
     except HealthError as exc:
         receipt["failure_code"] = safe_code(str(exc), "invalid_acquisition_proof")
-    receipt["acquisition_finished_at"] = iso(clock())
+    receipt["acquisition_finished_at"] = iso(finished if finished is not None else clock())
     validate_receipt(receipt)
     path = persist_receipt(root, receipt)
     exit_code = 0 if receipt["outcome"] != "failed" else (receipt["collector_exit_code"] or 2)
