@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import urllib.error
@@ -166,7 +167,8 @@ def extract_candidates(raw, starts, ends):
     return [out[k] for k in sorted(out)]
 
 
-def acquire_archive(today, get=fetch):
+def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
+                    run_id=None, run_attempt=None, requested_pages=None):
     index_url = ARCHIVE+'/food-basics-canada'
     index = get(index_url)
     chosen = None
@@ -188,10 +190,36 @@ def acquire_archive(today, get=fetch):
     image = get(pages[1])
     if not image.startswith(b'\xff\xd8\xff'):
         raise CollectorError('non_jpeg_original')
-    return {'format':'external-source-evidence-v1','retailer_id':PILOT,
+    evidence = {'format':'external-source-evidence-v1','retailer_id':PILOT,
             'edition':{'starts_on':starts,'ends_on':ends},
             'archive':{'url':url,'sha256':digest(raw),'page_one_url':pages[1],'page_one_sha256':digest(image)},
             'market_verified':False,'coverage_complete':False,'gmail_authorized':False}
+    if artifact_root is not None:
+        from . import source_artifacts
+        artifact_root = Path(artifact_root).resolve()
+        acquired_at = source_artifacts.iso(source_artifacts.utcnow())
+        inventory_url = url + '/all'
+        if inventory_url not in Links(raw).links:
+            raise CollectorError('missing_observed_all_pages_link')
+        inventory_raw = get(inventory_url)
+        inventory_observed_at = source_artifacts.iso(source_artifacts.utcnow())
+        if edition(inventory_raw, today) != (starts, ends):
+            raise CollectorError('all_pages_edition_mismatch')
+        inventory = page_urls(inventory_raw)
+        if inventory.get(1) != pages[1]:
+            raise CollectorError('all_pages_original_mismatch')
+        try:
+            manifest_path, _ = source_artifacts.acquire(
+                artifact_root, artifact_dir, archive_url=url, edition=evidence['edition'],
+                inventory_url=inventory_url, inventory_raw=inventory_raw,
+                inventory_observed_at=inventory_observed_at, urls=inventory,
+                page_one_bytes=image, page_one_acquired_at=acquired_at, get=get,
+                run_id=run_id, run_attempt=run_attempt, requested=requested_pages)
+        except source_artifacts.ArtifactError as exc:
+            raise CollectorError(str(exc)) from exc
+        evidence['original_pages'] = {'manifest_path': str(manifest_path.relative_to(artifact_root)),
+                                      'manifest_sha256': manifest_path.stem}
+    return evidence
 
 
 def collect_syndicated(today, get=fetch, evidence=None):
@@ -524,10 +552,23 @@ def build_packet(root, candidate_path):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,default=Path('.'))
+    p.add_argument('--require-source-artifacts',action='store_true')
     a=p.parse_args()
     try:
         today=datetime.now(ZoneInfo('America/Toronto')).date()
-        evidence=acquire_archive(today)
+        runner_temp = os.environ.get('RUNNER_TEMP')
+        run_id = os.environ.get('GITHUB_RUN_ID')
+        attempt = os.environ.get('GITHUB_RUN_ATTEMPT')
+        requested = os.environ.get('SOURCE_PAGES', '')
+        if requested and not re.fullmatch(r'[1-9][0-9]?(?:,[1-9][0-9]?){0,3}', requested):
+            raise CollectorError('invalid_requested_pages')
+        requested_pages = [int(n) for n in requested.split(',')] if requested else None
+        actions_context = any((runner_temp, run_id, attempt))
+        if (actions_context or a.require_source_artifacts) and (not runner_temp or not run_id or not attempt or not attempt.isdigit()):
+            raise CollectorError('original_page_handoff_requires_actions_run')
+        evidence = acquire_archive(today, artifact_root=a.root,
+                                   artifact_dir=Path(runner_temp)/'food-basics-original-pages',
+                                   run_id=run_id, run_attempt=int(attempt), requested_pages=requested_pages) if actions_context else acquire_archive(today)
         ep,en=persist(evidence,a.root)
         print(json.dumps({'status':'source_evidence_ready','path':str(ep),'new':en,'coverage_complete':False,'gmail_authorized':False}),flush=True)
         batch=collect(today,evidence=evidence)

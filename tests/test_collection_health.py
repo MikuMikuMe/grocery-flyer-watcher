@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -242,6 +243,53 @@ class CollectionHealthTests(unittest.TestCase):
             with self.assertRaisesRegex(h.HealthError, "symlink"):
                 collect(self.root, records(self.root))
             self.assertEqual(list(Path(outside).iterdir()), [])
+
+    def test_required_source_handoff_flag_is_forwarded_and_legacy_proof_is_insufficient(self):
+        events = records(self.root)
+        commands = []
+        def run(command, **kwargs):
+            commands.append(command)
+            return runner_for(events)(command, **kwargs)
+        receipt, _, code = h.collect(self.root, "100", 1, "schedule", COMMIT,
+                                      runner=run, clock=lambda: NOW, require_source_artifacts=True)
+        self.assertIn("--require-source-artifacts", commands[0])
+        self.assertEqual(code, 2)
+        self.assertEqual(receipt["failure_code"], "missing_source_handoff")
+
+    def test_real_manifest_is_bound_to_the_source_and_standalone_assessor_loads_it(self):
+        from test_source_artifacts import acquire, image, URL, URLS, START
+        path, manifest = acquire(self.root, self.root / "bundle")
+        events = records(self.root)
+        source_path = Path(events[0]["path"])
+        source = json.loads(source_path.read_bytes())
+        source["archive"] = {"url": URL, "page_one_url": URLS[1],
+                             "page_one_sha256": hashlib.sha256(image(1)).hexdigest()}
+        source["original_pages"] = {"manifest_path": path.relative_to(self.root).as_posix(),
+                                    "manifest_sha256": path.stem}
+        source_path, _ = c.persist(source, self.root)
+        events[0]["path"] = str(source_path)
+        candidate = json.loads(Path(events[1]["path"]).read_bytes())
+        candidate["archive"] = source["archive"]
+        candidate_path, _ = c.persist(candidate, self.root)
+        events[1]["path"] = str(candidate_path)
+        packet = json.loads(Path(events[2]["path"]).read_bytes())
+        packet.update(candidate_path=candidate_path.relative_to(self.root).as_posix(),
+                      candidate_sha256=candidate_path.stem)
+        packet_path, _ = c.persist(packet, self.root)
+        events[2]["path"] = str(packet_path)
+        receipt, _, code = collect(self.root, events, moment=START)
+        self.assertEqual(code, 0)
+        standalone = subprocess.run([sys.executable, h.__file__, "assess", "--root", str(self.root),
+                                     "--now", h.iso(START + timedelta(minutes=1))],
+                                    capture_output=True, text=True, check=False)
+        self.assertEqual(standalone.returncode, 0, standalone.stdout + standalone.stderr)
+        self.assertTrue(json.loads(standalone.stdout)["collection_healthy"])
+        changed = copy.deepcopy(source)
+        changed["archive"]["page_one_sha256"] = "f" * 64
+        changed_path, _ = c.persist(changed, self.root)
+        events[0]["path"] = str(changed_path)
+        with self.assertRaisesRegex(h.HealthError, "fingerprint_mismatch"):
+            h.inspect_output(self.root, stdout(events), 0)
 
 
 if __name__ == "__main__":

@@ -137,11 +137,37 @@ def verified_record(root, event, status):
                                                for key in ("url", "page_one_url", "page_one_sha256")) or \
                 not SHA256.fullmatch(archive["page_one_sha256"]):
             raise HealthError("invalid_source_fingerprint")
+    if status == "source_evidence_ready" and "original_pages" in record:
+        handoff = record["original_pages"]
+        if not isinstance(handoff, dict) or set(handoff) != {"manifest_path", "manifest_sha256"} or \
+                not isinstance(handoff["manifest_path"], str) or \
+                not isinstance(handoff["manifest_sha256"], str) or \
+                not SHA256.fullmatch(handoff["manifest_sha256"]):
+            raise HealthError("invalid_source_handoff")
+        expected = ("data/external-page-manifests/food-basics/" + scope["starts_on"] + "_" +
+                    scope["ends_on"] + "/" + handoff["manifest_sha256"] + ".json")
+        if handoff["manifest_path"] != expected:
+            raise HealthError("source_handoff_identity_mismatch")
+        try:
+            try:
+                from .source_artifacts import validate_manifest
+            except ImportError:  # Pinned standalone helpers in the native executor.
+                from source_artifacts import validate_manifest
+            manifest = validate_manifest(root, root / expected)
+        except (ValueError, OSError) as exc:
+            raise HealthError("invalid_source_handoff") from exc
+        if manifest.get("edition") != scope:
+            raise HealthError("source_handoff_edition_mismatch")
+        first_page = manifest["pages"][0]
+        if manifest["archive_url"] != record["archive"]["url"] or \
+                first_page["source_url"] != record["archive"]["page_one_url"] or \
+                (first_page.get("acquisition") or {}).get("content_sha256") != record["archive"]["page_one_sha256"]:
+            raise HealthError("source_handoff_fingerprint_mismatch")
     ref = {"path": relative, "sha256": match[4], "new": event["new"]}
     return ref, record
 
 
-def inspect_output(root, stdout, returncode):
+def inspect_output(root, stdout, returncode, *, require_source_artifacts=False):
     """Validate actual collector output and bytes. A successful exit alone is insufficient."""
     if not isinstance(stdout, str) or len(stdout) > 1_000_000:
         raise HealthError("invalid_collector_output")
@@ -186,6 +212,9 @@ def inspect_output(root, stdout, returncode):
         if scope is not None and current_scope != scope:
             raise HealthError("inconsistent_editions")
         scope = current_scope
+    if returncode == 0 and require_source_artifacts and \
+            "original_pages" not in records.get("source_evidence_ready", {}):
+        raise HealthError("missing_source_handoff")
     if "candidate_ready" in records:
         candidate = records["candidate_ready"]
         source = records["source_evidence_ready"]
@@ -344,7 +373,8 @@ def persist_receipt(root, receipt):
     return path
 
 
-def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subprocess.run, clock=utcnow):
+def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subprocess.run, clock=utcnow,
+            require_source_artifacts=False):
     """Run the fixed collector exactly once. Tests inject an offline runner explicitly."""
     root = root.resolve()
     started = clock()
@@ -359,12 +389,16 @@ def collect(root, run_id, run_attempt, trigger, source_commit, *, runner=subproc
     }
     validate_receipt(receipt)
     try:
+        command = [sys.executable, "-m", "grocery_flyer_watch.external_collect", "--root", str(root)]
+        if require_source_artifacts:
+            command.append("--require-source-artifacts")
         process = runner(
-            [sys.executable, "-m", "grocery_flyer_watch.external_collect", "--root", str(root)],
+            command,
             cwd=root, capture_output=True, text=True, timeout=360, check=False,
         )
         receipt["collector_exit_code"] = process.returncode
-        proof = inspect_output(root, process.stdout, process.returncode)
+        proof = inspect_output(root, process.stdout, process.returncode,
+                               require_source_artifacts=require_source_artifacts)
         receipt.update(proof)
         if process.returncode == 0:
             changed = any(proof[key]["new"] for key in ("source_evidence", "candidate", "review_packet"))
@@ -422,6 +456,8 @@ def main(argv=None):
     run.add_argument("--run-attempt", type=int, default=int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")))
     run.add_argument("--trigger", default=os.environ.get("GITHUB_EVENT_NAME"))
     run.add_argument("--source-commit", default=os.environ.get("GITHUB_SHA"))
+    run.add_argument("--require-source-artifacts", action="store_true",
+                     help="Require the real Actions original-page artifact handoff")
     run.add_argument("--output", type=Path, required=True, help="Public acquisition receipt for artifact upload")
     status = sub.add_parser("assess")
     status.add_argument("--root", type=Path, default=Path("."))
@@ -433,7 +469,8 @@ def main(argv=None):
             result = assess(args.root.resolve(), timestamp(args.now) if args.now else utcnow(), args.max_age_seconds)
             print(json.dumps(result, sort_keys=True))
             return 0 if result["collection_healthy"] else 2
-        receipt, path, code = collect(args.root, args.run_id, args.run_attempt, args.trigger, args.source_commit)
+        receipt, path, code = collect(args.root, args.run_id, args.run_attempt, args.trigger, args.source_commit,
+                                      require_source_artifacts=args.require_source_artifacts)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(canonical(receipt))
         print(json.dumps({"status": "collection_health_saved_locally", "path": str(path),
