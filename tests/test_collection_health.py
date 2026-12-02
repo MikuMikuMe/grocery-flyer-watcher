@@ -1,0 +1,248 @@
+"""Offline acquisition-health tests; injected runners never perform a network call."""
+import copy
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from grocery_flyer_watch import collection_health as h
+from grocery_flyer_watch import external_collect as c
+
+
+NOW = datetime(2026, 12, 1, 7, 4, tzinfo=timezone.utc)
+COMMIT = "a" * 40
+EDITION = {"starts_on": "2026-11-26", "ends_on": "2026-12-02"}
+
+
+def records(root, changed=True):
+    archive = {
+        "url": "https://flyers.smartcanucks.ca/synthetic-test-edition",
+        "page_one_url": "https://flyers.smartcanucks.ca/synthetic-test-image.jpg",
+        "page_one_sha256": "b" * 64,
+    }
+    source = {"format": "external-source-evidence-v1", "retailer_id": c.PILOT,
+              "edition": EDITION, "archive": archive, "market_verified": False,
+              "coverage_complete": False, "gmail_authorized": False}
+    candidate = {"format": "external-candidate-batch-v1", "retailer_id": c.PILOT,
+                 "edition": EDITION, "archive": archive,
+                 "offers": [{"name": "Synthetic fixture oranges", "description": "3 lb",
+                             "price_text": "$2.99 each", "price_field_cad": "2.99"}],
+                 **dict.fromkeys(h.AUTHORITY, False)}
+    source_path, _ = c.persist(source, root)
+    candidate_path, _ = c.persist(candidate, root)
+    packet = {"format": "external-review-packet-v1", "retailer_id": c.PILOT,
+              "edition": EDITION, "candidate_path": candidate_path.relative_to(root).as_posix(),
+              "candidate_sha256": candidate_path.stem, "candidate_rows": 1,
+              **dict.fromkeys(h.AUTHORITY, False)}
+    packet_path, _ = c.persist(packet, root)
+    events = [
+        {"status": "source_evidence_ready", "path": str(source_path), "new": changed,
+         "coverage_complete": False, "gmail_authorized": False},
+        {"status": "candidate_ready", "path": str(candidate_path), "new": changed,
+         "offers": 1, "gmail_authorized": False},
+        {"status": "review_packet_ready", "path": str(packet_path), "new": changed,
+         "gmail_authorized": False},
+    ]
+    return events
+
+
+def stdout(events):
+    return "\n".join(json.dumps(event) for event in events) + "\n"
+
+
+def runner_for(events, returncode=0):
+    def run(command, **kwargs):
+        if command[1:3] != ["-m", "grocery_flyer_watch.external_collect"]:
+            raise AssertionError("Only the fixed production collector may be run")
+        if kwargs.get("check") is not False or kwargs.get("timeout") != 360:
+            raise AssertionError("Collector must be bounded and exit status inspected")
+        return subprocess.CompletedProcess(command, returncode, stdout(events), "")
+    return run
+
+
+def collect(root, events, *, run_id="100", moment=NOW, returncode=0):
+    times = iter([moment, moment + timedelta(seconds=2)])
+    return h.collect(root, run_id, 1, "schedule", COMMIT,
+                     runner=runner_for(events, returncode), clock=lambda: next(times))
+
+
+class CollectionHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_success_requires_verified_records_and_preserves_no_authority(self):
+        events = records(self.root)
+        events.insert(1, {"status": "syndicated_blocked", "code": "HTTP_404",
+                          "fallback": "weeklyflyer_featured_grid"})
+        receipt, path, code = collect(self.root, events)
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["outcome"], "success_changed")
+        self.assertEqual(receipt["fallback_codes"], ["HTTP_404"])
+        self.assertEqual(receipt["candidate"]["rows"], 1)
+        self.assertEqual(path.stem, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(h.read_receipt(path), receipt)
+        self.assertEqual(receipt["repository_persistence"], "not_confirmed_by_acquisition")
+        for flag in h.AUTHORITY:
+            self.assertIs(receipt[flag], False)
+
+    def test_unchanged_acquisition_gets_new_heartbeat_without_rewriting_candidates(self):
+        first_events = records(self.root)
+        first, _, code = collect(self.root, first_events)
+        candidate_path = self.root / first["candidate"]["path"]
+        original_bytes = candidate_path.read_bytes()
+        original_stat = candidate_path.stat().st_mtime_ns
+        second_events = records(self.root, changed=False)
+        second, _, code = collect(self.root, second_events, run_id="101", moment=NOW + timedelta(hours=1))
+        self.assertEqual(code, 0)
+        self.assertEqual(second["outcome"], "success_no_change")
+        self.assertEqual(len(h.health_records(self.root)), 2)
+        self.assertEqual(candidate_path.read_bytes(), original_bytes)
+        self.assertEqual(candidate_path.stat().st_mtime_ns, original_stat)
+        assessment = h.assess(self.root, NOW + timedelta(hours=2))
+        self.assertEqual(assessment["last_successful_acquisition_at"], second["acquisition_finished_at"])
+        self.assertTrue(assessment["collection_healthy"])
+        self.assertEqual(assessment["reviewer_progress"], "not_assessed")
+
+    def test_nonzero_exit_is_failure_even_with_all_records(self):
+        receipt, _, code = collect(self.root, records(self.root), returncode=7)
+        self.assertEqual(code, 7)
+        self.assertEqual(receipt["collector_exit_code"], 7)
+        self.assertEqual(receipt["outcome"], "failed")
+        self.assertEqual(receipt["failure_code"], "collector_nonzero_exit")
+
+    def test_partial_source_success_does_not_make_collection_successful(self):
+        events = records(self.root)[:1]
+        events.append({"status": "blocked", "code": "HTTP_403", "gmail_authorized": False})
+        receipt, _, code = collect(self.root, events, returncode=2)
+        self.assertEqual(code, 2)
+        self.assertEqual(receipt["failure_code"], "HTTP_403")
+        self.assertIsNotNone(receipt["source_evidence"])
+        self.assertIsNone(receipt["candidate"])
+        self.assertEqual(h.assess(self.root, NOW + timedelta(minutes=1))["freshness"], "missing")
+
+    def test_zero_exit_with_missing_events_fails_and_leaves_health_evidence(self):
+        receipt, path, code = collect(self.root, records(self.root)[:1])
+        self.assertEqual(code, 2)
+        self.assertEqual(receipt["collector_exit_code"], 0)
+        self.assertEqual(receipt["failure_code"], "missing_success_proof")
+        self.assertTrue(path.exists())
+
+    def test_tampered_candidate_does_not_refresh_success_timestamp(self):
+        events = records(self.root)
+        Path(events[1]["path"]).write_text("{}")
+        receipt, _, code = collect(self.root, events)
+        self.assertEqual(code, 2)
+        self.assertEqual(receipt["failure_code"], "record_digest_mismatch")
+
+    def test_escaping_paths_and_unexpected_authority_fail(self):
+        for field, value in (("path", "../outside.json"), ("gmail_authorized", True)):
+            with self.subTest(field=field):
+                events = records(self.root)
+                events[1][field] = value
+                with self.assertRaises(h.HealthError):
+                    h.inspect_output(self.root, stdout(events), 0)
+
+    def test_symlinked_record_is_rejected(self):
+        events = records(self.root)
+        path = Path(events[1]["path"])
+        moved = path.with_suffix(".saved")
+        path.rename(moved)
+        path.symlink_to(moved)
+        with self.assertRaisesRegex(h.HealthError, "symlink"):
+            h.inspect_output(self.root, stdout(events), 0)
+
+    def test_event_order_duplicate_and_blocked_success_are_rejected(self):
+        events = records(self.root)
+        variants = [list(reversed(events)), events + [events[1]],
+                    events + [{"status": "blocked", "code": "HTTP_403"}]]
+        for broken in variants:
+            with self.subTest(events=broken):
+                with self.assertRaises(h.HealthError):
+                    h.inspect_output(self.root, stdout(broken), 0)
+
+    def test_packet_must_reference_the_verified_candidate(self):
+        events = records(self.root)
+        path = Path(events[2]["path"])
+        packet = json.loads(path.read_bytes())
+        packet["candidate_sha256"] = "f" * 64
+        replacement, _ = c.persist(packet, self.root)
+        events[2]["path"] = str(replacement)
+        with self.assertRaisesRegex(h.HealthError, "packet_candidate_mismatch"):
+            h.inspect_output(self.root, stdout(events), 0)
+
+    def test_timeout_records_failure_without_exposing_process_output(self):
+        def timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired("fixed collector", 360, output="PRIVATE TEST TEXT")
+        receipt, _, code = h.collect(self.root, "100", 1, "schedule", COMMIT,
+                                      runner=timeout, clock=lambda: NOW)
+        self.assertEqual(code, 124)
+        self.assertEqual(receipt["failure_code"], "collector_timeout")
+        self.assertNotIn("PRIVATE TEST TEXT", json.dumps(receipt))
+
+    def test_missing_stale_and_failed_are_separate(self):
+        missing = h.assess(self.root, NOW)
+        self.assertEqual(missing["freshness"], "missing")
+        self.assertIsNone(missing["latest_outcome"])
+        collect(self.root, records(self.root))
+        failed, _, _ = collect(self.root, [{"status": "blocked", "code": "HTTP_403"}],
+                                run_id="101", moment=NOW + timedelta(minutes=30), returncode=2)
+        current = h.assess(self.root, NOW + timedelta(hours=1))
+        self.assertEqual(current["freshness"], "fresh")
+        self.assertEqual(current["latest_outcome"], "failed")
+        self.assertFalse(current["collection_healthy"])
+        self.assertEqual(current["latest_failure_code"], failed["failure_code"])
+        self.assertEqual(h.assess(self.root, NOW + timedelta(hours=3))["freshness"], "stale")
+
+    def test_future_timestamps_more_than_five_minutes_are_rejected(self):
+        receipt, _, _ = collect(self.root, records(self.root), moment=NOW + timedelta(minutes=10))
+        with self.assertRaisesRegex(h.HealthError, "future_acquisition_timestamp"):
+            h.assess(self.root, NOW)
+        h.validate_receipt(receipt, NOW + timedelta(minutes=6))
+
+    def test_no_unknown_private_fields_or_inconsistent_success(self):
+        receipt, _, _ = collect(self.root, records(self.root))
+        for changed in (dict(receipt, reviewer_checkpoint=36), dict(receipt, gmail_authorized=True),
+                        dict(receipt, repository_persistence="pushed"),
+                        dict(receipt, outcome="success_no_change"),
+                        dict(receipt, acquisition_finished_at="2026-11-30T00:00:00Z")):
+            with self.subTest(changed=changed):
+                with self.assertRaises(h.HealthError):
+                    h.validate_receipt(changed)
+
+    def test_same_run_attempt_conflicts_fail_but_exact_retry_is_idempotent(self):
+        receipt, path, _ = collect(self.root, records(self.root))
+        self.assertEqual(h.persist_receipt(self.root, receipt), path)
+        conflicting = copy.deepcopy(receipt)
+        conflicting["acquisition_finished_at"] = h.iso(NOW + timedelta(seconds=3))
+        with self.assertRaisesRegex(h.HealthError, "conflicting_run_receipts"):
+            h.persist_receipt(self.root, conflicting)
+
+    def test_tampered_health_is_not_silently_ignored(self):
+        _, path, _ = collect(self.root, records(self.root))
+        path.write_text("{}")
+        with self.assertRaisesRegex(h.HealthError, "health_digest_mismatch"):
+            h.assess(self.root, NOW + timedelta(minutes=1))
+
+    def test_saved_success_with_missing_candidate_is_not_healthy(self):
+        receipt, _, _ = collect(self.root, records(self.root))
+        (self.root / receipt["candidate"]["path"]).unlink()
+        with self.assertRaisesRegex(h.HealthError, "record_unavailable"):
+            h.assess(self.root, NOW + timedelta(minutes=1))
+
+    def test_health_write_cannot_follow_an_empty_directory_symlink(self):
+        with tempfile.TemporaryDirectory() as outside:
+            directory = self.root / "data" / "external-health" / c.PILOT
+            directory.parent.mkdir(parents=True)
+            directory.symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(h.HealthError, "symlink"):
+                collect(self.root, records(self.root))
+            self.assertEqual(list(Path(outside).iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
