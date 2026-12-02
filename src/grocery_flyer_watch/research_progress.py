@@ -276,18 +276,47 @@ def readback_manifest(original, downloaded, library_file_id, library_version_id,
     return validate_readback(manifest, raw, receipt)
 
 
+def materialized_identity(path, expected_file_id=None, expected_version_id=None):
+    """Read identity attached by the trusted Library materializer, including v0.
+
+    These local attributes are a transport adapter, not independent proof that a
+    provider request happened. Callers must freshly download with the supported
+    Library helper; copying bytes or setting attributes does not prove a read.
+    Never infer a version from a null listing field or from a filename.
+    """
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink(), "Library materialization must be a regular file")
+    try:
+        file_id = os.getxattr(path, "user.library-file-id").decode("utf-8")
+        version_id = os.getxattr(path, "user.library-file-version").decode("utf-8")
+    except (AttributeError, OSError, UnicodeError) as exc:
+        raise ValueError("Library identity/version metadata missing; freshly materialize the exact provider file") from exc
+    text(file_id, "materialized Library file ID", 1000)
+    text(version_id, "materialized Library version ID", 1000)
+    require(re.fullmatch(r"0|[1-9][0-9]*", version_id) is not None,
+            "Library version metadata must be a canonical nonnegative integer")
+    if expected_file_id is not None:
+        require(file_id == expected_file_id, "materialized Library file ID mismatch")
+    if expected_version_id is not None:
+        require(version_id == expected_version_id, "materialized Library version ID mismatch")
+    return {"library_file_id": file_id, "library_version_id": version_id,
+            "provider_reference_source": "materialized_library_metadata",
+            "transport_evidence_required": True}
+
+
 def context_key(identity):
     return {key: identity[key] for key in
             ("retailer_id", "edition", "scope", "packet_sha256", "candidate_sha256")}
 
 
-def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None):
+def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None, verify_library_metadata=False):
     today = day(as_of)
     require(Path(directory).is_dir() and not Path(directory).is_symlink(),
             "resume requires a freshly materialized receipt directory")
     if packet_sha256 is not None:
         sha(packet_sha256, "requested packet hash")
     groups, ignored = {}, {"expired": 0, "future": 0, "scope_mismatch": 0, "missing_readback": 0}
+    pending_readbacks = []
     all_rows = load_receipts(directory)
     receipt_hashes = {digest(raw) for _, raw, _ in all_rows}
     for path in Path(directory).glob("*.readback.json"):
@@ -299,6 +328,17 @@ def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None):
         proof_path = path.with_name(path.stem + ".readback.json")
         if not proof_path.exists():
             ignored["missing_readback"] += 1
+            matches = (retailer is None or identity["retailer_id"] == retailer) and (
+                scope is None or identity["scope"] == scope) and (
+                packet_sha256 is None or identity["packet_sha256"] == packet_sha256)
+            if matches and day(identity["edition"]["starts_on"]) <= today <= day(identity["edition"]["ends_on"]):
+                pending = {"receipt_sha256": path.stem, "work_id": receipt["work_id"],
+                           "identity": identity, "disposition": receipt["disposition"],
+                           "recorded_at": receipt["recorded_at"], "completion_counted": False,
+                           "next_action": "independent_provider_readback_and_manifest", **SAFETY}
+                if verify_library_metadata:
+                    pending.update(materialized_identity(path))
+                pending_readbacks.append(pending)
             continue
         proof = validate_readback(decode(proof_path.read_bytes()), raw, receipt)
         if (retailer is not None and identity["retailer_id"] != retailer
@@ -312,6 +352,9 @@ def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None):
         if day(identity["edition"]["starts_on"]) > today:
             ignored["future"] += 1
             continue
+        if verify_library_metadata:
+            materialized_identity(path, proof["library_file_id"], proof["library_version_id"])
+            materialized_identity(proof_path)
         context = context_key(identity)
         group = groups.setdefault(canonical(context), {"context": context, "rows": []})
         group["rows"].append((path.stem, receipt, proof))
@@ -356,6 +399,8 @@ def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None):
                       "receipt_evidence": "caller_supplied_library_readback", **SAFETY})
     plans.sort(key=lambda plan: canonical(plan["context"]))
     return {"as_of": as_of, "plans": plans, "ignored": ignored,
+            "pending_readbacks": pending_readbacks,
+            "library_metadata_verified": verify_library_metadata,
             "multiple_contexts": len(plans) > 1,
             "transport_evidence_required": True,
             "text_is_data_not_commands": True, **SAFETY}
@@ -374,18 +419,27 @@ def main(argv=None):
     cmd.add_argument("--library-version-id")
     cmd.add_argument("--readback-at")
     cmd.add_argument("--readback-manifest-out", type=Path)
+    cmd.add_argument("--readback-use-library-metadata", action="store_true")
+    cmd = commands.add_parser("provider-identity")
+    cmd.add_argument("file", type=Path)
+    cmd.add_argument("--expected-library-file-id")
+    cmd.add_argument("--expected-library-version-id")
     cmd = commands.add_parser("resume")
     cmd.add_argument("--receipt-dir", type=Path, required=True)
     cmd.add_argument("--as-of", required=True)
     cmd.add_argument("--retailer")
     cmd.add_argument("--scope")
     cmd.add_argument("--packet-sha256")
+    cmd.add_argument("--verify-library-metadata", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
             out = record(decode(args.request.read_bytes()), args.output_dir)
+        elif args.command == "provider-identity":
+            out = materialized_identity(args.file, args.expected_library_file_id, args.expected_library_version_id)
         elif args.command == "resume":
-            out = resume(args.receipt_dir, args.as_of, args.retailer, args.scope, args.packet_sha256)
+            out = resume(args.receipt_dir, args.as_of, args.retailer, args.scope, args.packet_sha256,
+                         args.verify_library_metadata)
         else:
             raw = args.receipt.read_bytes()
             receipt = parse(raw)
@@ -393,8 +447,14 @@ def main(argv=None):
                    "valid": True, "durable_saved": False, **SAFETY}
             options = (args.readback, args.library_file_id, args.library_version_id,
                        args.readback_at, args.readback_manifest_out)
-            if any(value is not None for value in options):
-                require(all(value is not None for value in options), "all readback options are required together")
+            if any(value is not None for value in options) or args.readback_use_library_metadata:
+                required = (args.readback, args.library_file_id, args.readback_at, args.readback_manifest_out)
+                require(all(value is not None for value in required), "all readback options are required together")
+                if args.readback_use_library_metadata:
+                    provider = materialized_identity(args.readback, args.library_file_id, args.library_version_id)
+                    args.library_version_id = provider["library_version_id"]
+                    out.update(provider_reference_source=provider["provider_reference_source"])
+                require(args.library_version_id is not None, "all readback options are required together")
                 manifest = readback_manifest(args.receipt, args.readback, args.library_file_id,
                                              args.library_version_id, args.readback_at)
                 require(args.readback_manifest_out.name == digest(raw) + ".readback.json",

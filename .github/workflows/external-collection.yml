@@ -1,6 +1,18 @@
 name: External flyer collection pilot
+run-name: ${{ inputs.recovery_key && format('Food Basics recovery {0}', inputs.recovery_key) || 'Food Basics collection' }}
 on:
   workflow_dispatch:
+    inputs:
+      recovery_key:
+        description: 'Public deterministic recovery key; leave empty for ordinary acquisition'
+        required: false
+        default: ''
+        type: string
+      source_pages:
+        description: 'Optional original page numbers to reacquire, comma separated, at most four'
+        required: false
+        default: ''
+        type: string
   schedule:
     - cron: '23 * * * *'
   push:
@@ -8,8 +20,10 @@ on:
     paths:
       - 'src/grocery_flyer_watch/external_collect.py'
       - 'src/grocery_flyer_watch/collection_health.py'
+      - 'src/grocery_flyer_watch/source_artifacts.py'
       - 'tests/test_external_collect.py'
       - 'tests/test_collection_health.py'
+      - 'tests/test_source_artifacts.py'
       - '.github/workflows/external-collection.yml'
 permissions:
   contents: write
@@ -25,26 +39,60 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Validate optional public recovery identity
+        env:
+          RECOVERY_KEY: ${{ inputs.recovery_key }}
+        run: |
+          python - <<'PY'
+          import os, re
+          key = os.environ.get('RECOVERY_KEY', '')
+          assert not key or re.fullmatch(r'[a-f0-9]{32}', key), 'invalid recovery key'
+          PY
       - name: Offline regression tests
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p test_external_collect.py -v
           PYTHONPATH=src python -m unittest discover -s tests -p test_collection_health.py -v
+          PYTHONPATH=src python -m unittest discover -s tests -p test_source_artifacts.py -v
       - name: Acquire source and candidate data
         id: acquisition
         continue-on-error: true
+        env:
+          SOURCE_PAGES: ${{ inputs.source_pages }}
         run: >-
           PYTHONPATH=src python -m grocery_flyer_watch.collection_health collect
           --output "$RUNNER_TEMP/food-basics-collection-health.json"
-      - name: Persist only immutable public collection records
+          --require-source-artifacts
+      - name: Locate completed original-page handoff
+        id: original_pages
         if: always() && steps.acquisition.outcome != 'skipped'
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          ready = (Path(os.environ['RUNNER_TEMP']) / 'food-basics-original-pages' / 'manifest.json').is_file()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f"ready={str(ready).lower()}\n")
+          PY
+      - name: Preserve bounded original JPEG bytes for native review
+        id: page_upload
+        if: always() && steps.original_pages.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: food-basics-original-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/food-basics-original-pages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Persist only immutable public collection records
+        if: always() && steps.acquisition.outcome != 'skipped' && (steps.original_pages.outputs.ready != 'true' || steps.page_upload.outcome == 'success')
         run: |
           set -eu
           # Only explicitly approved data paths are written; no private/runtime state.
-          for dir in data/external-source-evidence/food-basics data/external-candidates/food-basics data/external-review/food-basics data/external-health/food-basics; do
+          for dir in data/external-source-evidence/food-basics data/external-candidates/food-basics data/external-review/food-basics data/external-health/food-basics data/external-page-manifests/food-basics; do
             if [ -d "$dir" ]; then git add -- "$dir"; fi
           done
           if git diff --cached --quiet; then exit 0; fi
-          git diff --cached --name-status | python -c 'import re,sys; rows=sys.stdin.read().splitlines(); assert rows and all(re.fullmatch(r"A\tdata/external-(?:source-evidence|candidates|review)/food-basics/\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}/[a-f0-9]{64}\.json|A\tdata/external-health/food-basics/\d{4}-\d{2}-\d{2}/[a-f0-9]{64}\.json", x) for x in rows), "unexpected staged path or mutation"'
+          git diff --cached --name-status | python -c 'import re,sys; rows=sys.stdin.read().splitlines(); assert rows and all(re.fullmatch(r"A\tdata/external-(?:source-evidence|candidates|review|page-manifests)/food-basics/\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}/[a-f0-9]{64}\.json|A\tdata/external-health/food-basics/\d{4}-\d{2}-\d{2}/[a-f0-9]{64}\.json", x) for x in rows), "unexpected staged path or mutation"'
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Collect public flyer candidate evidence (Food Basics pilot)'

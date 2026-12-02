@@ -146,6 +146,49 @@ helper cannot prove that the caller obtained bytes or identifiers from Library.
 The actual connector results are still required. **Do not manufacture a readback
 manifest or pass a copied local file merely to satisfy this check.**
 
+### Materializer version metadata and interrupted saves
+
+Library listing/read metadata may omit `version_id` even when the supported
+materializer returns a real version. Its downloaded file carries
+`user.library-file-id` and `user.library-file-version`. Version **`0` is valid**.
+Read these actual attributes; never turn `null`, an absent attribute, a filename,
+or an upload assumption into version zero. Bind the returned file ID to the exact
+canonical ID selected from the fresh listing or successful upload.
+
+```sh
+python research_progress.py provider-identity /private/fresh-download/ACTUAL_SHA256.json \
+  --expected-library-file-id ACTUAL_RETURNED_LIBRARY_FILE_ID
+python research_progress.py validate /private/original/ACTUAL_SHA256.json \
+  --readback /private/fresh-download/ACTUAL_SHA256.json \
+  --library-file-id ACTUAL_RETURNED_LIBRARY_FILE_ID \
+  --readback-use-library-metadata \
+  --readback-at ACTUAL_TIME_WITH_TIMEZONE \
+  --readback-manifest-out /private/research-receipts/ACTUAL_SHA256.readback.json
+```
+
+This adapter requires an actual fresh provider download using the supported
+Library helper. Attributes are not cryptographic provider proof, and setting or
+copying them is not an independent download. When staging outside a checkout,
+retain the materializer's metadata and actual transfer evidence. If attributes
+are unavailable, the existing explicit-ID/version path can use actual provider
+response evidence; missing evidence remains a blocker.
+
+`resume --verify-library-metadata` also compares each downloaded receipt's actual
+identity/version with its manifest and requires materializer identity on the
+downloaded manifests. Use it for connected runs; the flag remains optional only
+for offline fixtures and other adapters with separately verified transport.
+
+`resume` emits `pending_readbacks` for matching, in-date receipts without a
+manifest, including exact hash, work identity and disposition. These entries
+never count as completed work. Reconcile this persistence queue before repeating
+the research: independently download the exact existing receipt, compare bytes,
+generate the manifest, upload it create-only, independently download that manifest
+and compare its bytes. Then freshly materialize the full set and resume again.
+A successful persistence repair preserves the original observation time and
+disposition; a blocked source review stays blocked. If the provider operation is
+uncertain, inspect the exact existing identity before retrying rather than creating
+another copy. Never overwrite an existing, conflicting manifest.
+
 The manifest records `format=private-research-readback-v1`, receipt SHA-256, the
 actual Library file/version IDs, readback time, and the verification method. It
 contains no sender, recipient, approval or native checkpoint field. This module

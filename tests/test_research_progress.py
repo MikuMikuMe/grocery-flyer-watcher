@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -71,6 +72,77 @@ class ResearchProgressTests(unittest.TestCase):
         out = rp.resume(self.receipts, "2026-12-02")
         self.assertEqual(out["plans"], [])
         self.assertEqual(out["ignored"]["missing_readback"], 1)
+        self.assertEqual(out["pending_readbacks"][0]["receipt_sha256"], result["receipt_sha256"])
+        self.assertFalse(out["pending_readbacks"][0]["completion_counted"])
+
+    def test_pending_readbacks_only_queue_matching_current_work(self):
+        rp.record(request(), self.receipts)
+        for kwargs in ({"retailer": "other"}, {"scope": "another scope"}, {"packet_sha256": "c" * 64}):
+            with self.subTest(kwargs=kwargs):
+                self.assertEqual(rp.resume(self.receipts, "2026-12-02", **kwargs)["pending_readbacks"], [])
+        self.assertEqual(rp.resume(self.receipts, "2026-12-08")["pending_readbacks"], [])
+        self.assertEqual(rp.resume(self.receipts, "2026-11-30")["pending_readbacks"], [])
+
+    @unittest.skipUnless(hasattr(os, "setxattr"), "Library materializer attributes require xattrs")
+    def test_materialized_version_zero_is_valid_and_identity_is_bound(self):
+        downloaded = self.root / "provider.json"
+        downloaded.write_bytes(b"provider bytes")
+        os.setxattr(downloaded, "user.library-file-id", b"synthetic-provider-id")
+        os.setxattr(downloaded, "user.library-file-version", b"0")
+        self.assertEqual(rp.materialized_identity(downloaded, "synthetic-provider-id")["library_version_id"], "0")
+        with self.assertRaisesRegex(ValueError, "file ID mismatch"):
+            rp.materialized_identity(downloaded, "wrong-file")
+        with self.assertRaisesRegex(ValueError, "version ID mismatch"):
+            rp.materialized_identity(downloaded, "synthetic-provider-id", "1")
+        for unresolved in (b"null", b"None", b"", b" null ", b"00", b"-1", b"1.0", b"version-0"):
+            os.setxattr(downloaded, "user.library-file-version", unresolved)
+            with self.assertRaises(ValueError):
+                rp.materialized_identity(downloaded)
+
+    def test_missing_provider_metadata_is_never_assumed_to_be_zero(self):
+        downloaded = self.root / "unattributed.json"
+        downloaded.write_bytes(b"bytes")
+        with self.assertRaisesRegex(ValueError, "metadata missing"):
+            rp.materialized_identity(downloaded, "known-id", "0")
+
+    def test_strict_metadata_of_out_of_scope_or_expired_work_does_not_block_selection(self):
+        self.saved_fixture()
+        for as_of, kwargs in (("2026-12-08", {}), ("2026-11-30", {}),
+                              ("2026-12-02", {"retailer": "other"})):
+            with self.subTest(as_of=as_of, kwargs=kwargs):
+                out = rp.resume(self.receipts, as_of, verify_library_metadata=True, **kwargs)
+                self.assertEqual(out["plans"], [])
+
+    @unittest.skipUnless(hasattr(os, "setxattr"), "Library materializer attributes require xattrs")
+    def test_cli_materialized_readback_recovers_pending_unit_without_promoting_blocked(self):
+        payload = request()
+        payload["disposition"] = "blocked"
+        result = rp.record(payload, self.receipts)
+        original = Path(result["path"])
+        downloaded = self.root / "fresh-download.json"
+        downloaded.write_bytes(original.read_bytes())
+        os.setxattr(downloaded, "user.library-file-id", b"synthetic-provider-id")
+        os.setxattr(downloaded, "user.library-file-version", b"0")
+        manifest = self.receipts / (result["receipt_sha256"] + ".readback.json")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = rp.main(["validate", str(original), "--readback", str(downloaded),
+                            "--library-file-id", "synthetic-provider-id", "--readback-use-library-metadata",
+                            "--readback-at", "2026-12-02T20:00:00Z", "--readback-manifest-out", str(manifest)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(manifest.read_bytes())["library_version_id"], "0")
+        self.assertFalse(json.loads(output.getvalue())["durable_saved"])
+        for file, identity in ((original, b"synthetic-provider-id"), (manifest, b"synthetic-manifest-id")):
+            os.setxattr(file, "user.library-file-id", identity)
+            os.setxattr(file, "user.library-file-version", b"0")
+        out = rp.resume(self.receipts, "2026-12-02", verify_library_metadata=True)
+        self.assertEqual(out["pending_readbacks"], [])
+        self.assertEqual(out["plans"][0]["reviewed_units"], [])
+        self.assertEqual(len(out["plans"][0]["blocked_units"]), 1)
+        self.assertTrue(all(out[key] is False for key in rp.SAFETY))
+        os.setxattr(original, "user.library-file-id", b"different-provider-file")
+        with self.assertRaisesRegex(ValueError, "file ID mismatch"):
+            rp.resume(self.receipts, "2026-12-02", verify_library_metadata=True)
 
     def test_duplicate_unchanged_work_keeps_original_observation(self):
         first = rp.record(request(), self.receipts)
