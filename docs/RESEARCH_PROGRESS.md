@@ -12,6 +12,154 @@ a checkpoint update, complete retailer coverage, a quality gate, publication, or
 email. All five corresponding flags are always `false`. Delivery still requires
 the complete original quality/publication/recipient authorization protocol.
 
+## Execute the complete persistence procedure
+
+The connected reviewer must use `private_persistence.py` for durable saves and
+backlog repair. It makes the following sequence executable in one invocation:
+bind the actual private folder, freshly list it completely, reuse or create an
+immutable receipt, independently download its actual provider bytes and metadata,
+save the corresponding readback manifest, independently download that manifest,
+and finally download the complete folder again for a verified resume.
+
+The script is a thin adapter around the **currently resolved Library skill's
+actual** `HostedAppsClient`, `LibraryUploadWorkflow`, and
+`LibraryDownloadWorkflow`. It does not reconstruct transfer URLs, use a generic
+download as provenance, invent xattrs, or coerce a null listing version to zero.
+The complete original list response is passed unchanged to the skill downloader.
+Read the Library skill first and resolve its real installation before execution.
+Do not hardcode a previous machine's plugin cache path or copy a sample path.
+
+For standalone use, fetch and hash-check `private_persistence.py` and
+`research_progress.py` from the same pinned repository commit into one directory.
+Recovery commands also need the matching `collection_recovery.py`,
+`collection_health.py`, and `source_artifacts.py` alongside them. No package
+installation is required, including when Python runs with `-I`.
+
+Set a private work directory outside **every** Git checkout. The wrapper runs
+the canonical Library workflows from that directory; downloaded files retain
+their actual provider metadata and are separate files from upload originals.
+Use a single writer. The wrapper does not acquire ownership of the native task
+or legacy journal and cannot make concurrent Library creates transactional.
+
+```sh
+python private_persistence.py \
+  --library-skill-root /ACTUAL/RESOLVED/library-skill \
+  --work-dir /private/persistence-session \
+  --folder-path '/ACTUAL PRIVATE RUNTIME/research-receipts' \
+  --folder-id ACTUAL_FOLDER_ID \
+  preflight
+
+python private_persistence.py \
+  --library-skill-root /ACTUAL/RESOLVED/library-skill \
+  --work-dir /private/persistence-session \
+  --folder-path '/ACTUAL PRIVATE RUNTIME/research-receipts' \
+  --folder-id ACTUAL_FOLDER_ID \
+  repair-research --as-of ACTUAL_KINGSTON_DATE \
+  --retailer ACTUAL_RETAILER --scope 'EXACT RECEIPT SCOPE'
+
+python private_persistence.py \
+  --library-skill-root /ACTUAL/RESOLVED/library-skill \
+  --work-dir /private/persistence-session \
+  --folder-path '/ACTUAL PRIVATE RUNTIME/research-receipts' \
+  --folder-id ACTUAL_FOLDER_ID \
+  save-research /private/actual-request.json --as-of ACTUAL_KINGSTON_DATE \
+  --retailer ACTUAL_RETAILER --scope 'EXACT RECEIPT SCOPE'
+```
+
+`preflight` is read-only. It checks the real parent listing's folder path/ID
+binding, complete folder listing, and an independent download with actual metadata
+when an existing suitable record is available. It always reports
+`writes_tested=false`; an empty folder cannot prove metadata materialization.
+`library_bridge_listing_unavailable` is an execution-capability failure, not
+evidence that a provider version is missing. A scheduled environment must itself
+pass this preflight. Success in a manual Codex workspace does not prove that a
+different unattended runtime has the authenticated bridge. Stop before creating
+new pending records if that runtime lacks the bridge; do not substitute a partial
+native save and call it complete.
+
+`repair-research` only creates missing manifests for current work matching the
+requested date, retailer, and scope. It preserves old receipts, dispositions,
+versions, unrelated contexts, and original acquisition times. Existing manifests
+retain their original `readback_at`; a later run never regenerates a conflicting
+timestamp merely because an earlier upload response or readback was interrupted.
+`save-research` drains that matching backlog before saving a new request and
+preserves an already saved semantically identical work unit. Its final result
+contains the complete freshly downloaded resume and all authority flags false.
+Scope filters restrict which missing manifests are written. Validation currently
+covers the complete folder before filtering: a malformed or conflicting record in
+another context blocks the operation too. Preserve those records and report the
+conflict; this wrapper does not claim independent progress through a corrupt
+multi-context history.
+
+### Uncertain private creates
+
+Each immutable filename receives at most one create attempt per invocation.
+An exception or incomplete result leads to a fresh complete provider listing and
+independent exact-byte verification, never an automatic second create. If no
+exact item is visible, the command stops nonzero. A pending local operation marker
+blocks repeated creates from the same work directory. Keep that directory for the
+invocation and its recovery.
+
+Accepted creates can take time to appear in a subsequent folder listing. The
+wrapper therefore makes at most six fresh read probes after a create, waiting
+1, 2, 4, 8, and 15 seconds between them. That is 30 seconds of scheduled waiting;
+the provider calls retain their own timeouts. Each probe uses a complete fresh
+listing and the canonical downloader. Only absence or a bounded transport read
+failure is retried; mismatched bytes, IDs, versions, duplicate names, and invalid
+metadata remain failures. Existing uncertain names use these same read-only
+probes. None of these visibility retries repeats the create request.
+
+If a later runtime has lost that local directory, carry every previously unresolved
+filename from the actual task/operation result into repeated
+`--unresolved-name ACTUAL_FILENAME` options. The command may reconcile a visible
+matching item but cannot create it again when absent. An empty listing alone does
+not prove that an uncertain upload was rejected. Do not discard that unresolved
+state, overwrite conflicting files, or switch to another upload route. The
+wrapper does not promise exactly-once creation across lost state or concurrent
+writers; duplicates or conflicting names fail closed for reconciliation.
+
+Every known uncertain name is reconciled before **any** new create in that folder,
+including a new candidate with a different observation time or filename. The
+nonzero JSON result includes `unresolved_names`, `unresolved_state_complete`, and
+a bounded `required_action`; carry those names from the actual previous result
+into the next invocation. A successful CLI result includes an empty
+`unresolved_names` list. Both success and failure include `folder_path` and
+`folder_id`; carry unresolved names only into that exact verified folder binding.
+Reconciliation requires a unique current provider file,
+an independent metadata-preserving download, canonical receipt/recovery bytes,
+and, for manifests, the exact independently downloaded receipt identity/version.
+The trusted uploader exposes no provider idempotency key. Losing both the private
+operation state and the actual unresolved-name result cannot be repaired by
+assuming a later empty listing proves rejection. Provider exception text and
+signed transfer URLs are never included in the command's failure JSON.
+
+### Collection recovery records use the same verified transport
+
+Use the existing parent runtime folder, separate from `research-receipts`:
+
+```sh
+python private_persistence.py \
+  --library-skill-root /ACTUAL/RESOLVED/library-skill \
+  --work-dir /private/recovery-persistence-session \
+  --folder-path '/ACTUAL PRIVATE RUNTIME' --folder-id ACTUAL_PARENT_FOLDER_ID \
+  recovery-history
+
+python private_persistence.py \
+  --library-skill-root /ACTUAL/RESOLVED/library-skill \
+  --work-dir /private/recovery-persistence-session \
+  --folder-path '/ACTUAL PRIVATE RUNTIME' --folder-id ACTUAL_PARENT_FOLDER_ID \
+  save-recovery /private/ACTUAL_SHA256.collection-recovery.json
+```
+
+`recovery-history` freshly lists the full parent folder, materializes every
+collection-recovery record with genuine provider metadata, validates the records,
+and returns `attempts_directory` plus the exact `attempt_history` structure needed
+by `collection_recovery.py`. It retains the actual unchanged listing responses
+privately as evidence. An empty history is supported only after that real complete
+listing. `save-recovery` validates the canonical immutable record, saves or reuses
+it, and verifies an independent readback. Its output does not authorize dispatch;
+the existing fresh final-dispatch guard and all reconciliation rules still apply.
+
 ## What a receipt means
 
 A receipt is an immutable statement of the actual inputs, findings and next work
