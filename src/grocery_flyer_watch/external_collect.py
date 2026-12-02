@@ -373,7 +373,11 @@ def persist(batch, root):
 def comparable_key(row):
     # A candidate-level comparison, not a verified price drop. Exclude offers
     # with ambiguous units, missing each-pack size or visibly conditional terms.
+    if not isinstance(row, dict):
+        return None
     display=row.get('price_text') or ''
+    if not isinstance(display, str) or not isinstance(row.get('description'), str) or not isinstance(row.get('name'), str) or (row.get('brand') is not None and not isinstance(row['brand'], str)):
+        return None
     m=re.fullmatch(r'\$?(\d+\.\d{2})\s*(each|/\s*(?:lb|kg))',display,re.I)
     if not m or not row.get('description') or not row.get('name') or price(row.get('price_field_cad')) is None:
         return None
@@ -388,49 +392,131 @@ def comparable_key(row):
     return (row['name'].casefold(),desc.casefold(),(row.get('brand') or '').casefold(),unit)
 
 
-def unique_comparables(rows):
-    result={}; conflicts=set()
+def comparable_values(rows, edition=None):
+    """Keep competing prices visible until all snapshots have been reconciled."""
+    result={}
     for row in rows:
         key=comparable_key(row)
         if key is None:
             continue
-        amount=Decimal(row['price_field_cad'])
-        if key in result and result[key]!=amount:
-            conflicts.add(key)
-        result[key]=amount
-    return {k:v for k,v in result.items() if k not in conflicts}
+        if edition is not None:
+            try:
+                starts,ends=edition
+                a=datepart(row['valid_from']) if row.get('valid_from') is not None else None
+                b=datepart(row['valid_to']) if row.get('valid_to') is not None else None
+            except CollectorError:
+                continue
+            if (a and not starts<=a<=ends) or (b and not starts<=b<=ends) or (a and b and a>b):
+                continue
+        amount=Decimal(price(row['price_field_cad']))
+        result.setdefault(key,set()).add(amount)
+    return result
+
+
+def unique_comparables(rows, edition=None):
+    return {key:next(iter(values)) for key,values in comparable_values(rows,edition).items() if len(values)==1}
 
 
 def source_identity(batch):
-    return (batch.get('grid') or batch.get('syndicated') or {}).get('url','').split('?')[0].rsplit('/flipp/flyers/',1)[0]
+    # Flyer IDs rotate between weeks, but queries and any stated market/channel
+    # provenance must still match. Never equate an unknown or mixed source.
+    kinds=[key for key in ('grid','syndicated') if key in batch]
+    if len(kinds)!=1 or not isinstance(batch[kinds[0]],dict):
+        return None
+    kind=kinds[0]; source=batch[kind]; url=source.get('url')
+    if not isinstance(url,str) or not url:
+        return None
+    try:
+        parsed=urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme!='https' or not parsed.netloc or parsed.fragment:
+        return None
+    if kind=='syndicated':
+        path=re.sub(r'(/flipp/flyers)/[0-9]+$',r'\1',parsed.path)
+        url=urllib.parse.urlunsplit(parsed._replace(path=path))
+    fields=('market_lookup','market','region','scope','channel','store_id','store_ids','locale','postal_code')
+    scopes={label:{key:value[key] for key in fields if key in value}
+            for label,value in (('batch',batch),('source',source),('archive',batch.get('archive',{})))
+            if isinstance(value,dict)}
+    return kind,url,canonical(scopes)
+
+
+def candidate_edition(batch):
+    if not isinstance(batch,dict) or batch.get('format')!='external-candidate-batch-v1' or batch.get('retailer_id')!=PILOT or not isinstance(batch.get('offers'),list):
+        return None
+    e=batch.get('edition')
+    if not isinstance(e,dict):
+        return None
+    try:
+        a,b=(date.fromisoformat(e[key]) for key in ('starts_on','ends_on'))
+    except (KeyError,TypeError,ValueError):
+        return None
+    if (a.isoformat(),b.isoformat())!=(e['starts_on'],e['ends_on']) or not 0<=(b-a).days<=8:
+        return None
+    return a.isoformat(),b.isoformat()
+
+
+def reconcile_candidates(root, snapshots):
+    """Union exact candidate identities; quarantine only identities with price conflicts."""
+    observations={}
+    for path,batch in snapshots:
+        for key,values in comparable_values(batch['offers'],candidate_edition(batch)).items():
+            for amount in values:
+                observations.setdefault(key,{}).setdefault(amount,set()).add(str(path.relative_to(root)))
+    agreed={}; conflicts=[]
+    for key,prices in sorted(observations.items()):
+        if len(prices)==1:
+            amount,paths=next(iter(prices.items()))
+            agreed[key]=(amount,sorted(paths))
+        else:
+            conflicts.append({'name':key[0],'description':key[1],'brand':key[2],'unit':key[3],
+                              'reason':'conflicting_candidate_prices',
+                              'observations':[{'price_cad':format(amount,'.2f'),'candidate_paths':sorted(paths)}
+                                              for amount,paths in sorted(prices.items())]})
+    return agreed,conflicts
 
 
 def build_packet(root, candidate_path):
     current=load_record(candidate_path)
-    if current.get('format')!='external-candidate-batch-v1' or current.get('retailer_id')!=PILOT:
+    current_edition=candidate_edition(current)
+    if current_edition is None:
         raise CollectorError('wrong_candidate_record')
-    starts=current['edition']['starts_on']
+    identity=source_identity(current)
+    if identity is None:
+        raise CollectorError('missing_or_ambiguous_candidate_source')
+    starts=current_edition[0]
     previous=[]
     for p in sorted((root/'data'/'external-candidates'/PILOT).glob('*/*.json')):
         b=load_record(p)
-        if b['edition']['ends_on']<starts and b.get('format')==current['format'] and source_identity(b)==source_identity(current):
-            previous.append((b['edition']['ends_on'],p,b))
+        e=candidate_edition(b)
+        if e is not None and e[1]<starts and source_identity(b)==identity:
+            previous.append((e[1],p,b))
     recent=[]
     if previous:
         recent=[(p,b) for end,p,b in previous if end==max(x[0] for x in previous)]
-    now=unique_comparables(current['offers'])
+    now=unique_comparables(current['offers'],current_edition)
     changes=[]; matched=0; baseline=None; status='initial_candidate_baseline'
-    if len(recent)==1:
-        p,b=recent[0]; baseline=str(p.relative_to(root)); old=unique_comparables(b['offers']); status='candidate_comparison_only'
+    paths=[str(p.relative_to(root)) for p,_ in recent]
+    conflicts=[]
+    if recent and len({candidate_edition(b) for _,b in recent})==1:
+        if len(recent)==1:
+            baseline=paths[0]
+        old,conflicts=reconcile_candidates(root,recent)
+        status='candidate_comparison_only'
         for key in sorted(now.keys() & old.keys()):
             matched+=1
-            if now[key]!=old[key]:
-                changes.append({'name':key[0],'description':key[1],'unit':key[3],'previous_price_cad':format(old[key],'.2f'),'current_price_cad':format(now[key],'.2f')})
+            previous_price,provenance=old[key]
+            if now[key]!=previous_price:
+                changes.append({'name':key[0],'description':key[1],'brand':key[2],'unit':key[3],
+                                'previous_price_cad':format(previous_price,'.2f'),'current_price_cad':format(now[key],'.2f'),
+                                'prior_candidate_paths':provenance})
     elif recent:
         status='ambiguous_previous_candidate_edition'
     return {'format':'external-review-packet-v1','retailer_id':PILOT,'edition':current['edition'],
             'candidate_path':str(candidate_path.relative_to(root)),'candidate_sha256':candidate_path.stem,
             'candidate_rows':len(current['offers']),'comparable_rows':len(now),'prior_candidate_path':baseline,
+            'prior_candidate_paths':paths,'prior_candidate_conflicts':conflicts,
             'comparison_status':status,'matched_rows':matched,'candidate_price_changes':changes,
             'market_verified':False,'coverage_complete':False,'quality_authorized':False,'publication_authorized':False,'gmail_authorized':False}
 
