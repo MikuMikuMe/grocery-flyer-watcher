@@ -17,8 +17,19 @@ preserve the entire native continuation, especially unresolved recipient attempt
 current profile registry and fixed source catalog. Reuse unchanged policy interpretations;
 read changed or stage-relevant documentation rather than repeatedly transferring the whole
 runtime. Discover current callable tool schemas instead of copying obsolete tool aliases.
+If task/result retrieval returns an unavailable action or `404 Action not found`,
+rediscover the currently callable read schema once and retry the same existing
+task through that schema. This is not proof that the task was deleted. If retrieval
+remains unavailable, preserve known checkpoint/uncertainty and report the exact
+blocked boundary; unavailable prior results are not empty history.
 
-Read the current Library skill. Resolve its actual enabled executor installation; when
+Read the current Library skill using the exact package/resource supplied by the
+current skill catalog. Check both cloud and executor authorities through the current
+skills listing schema, following all pagination; an empty executor list does not
+establish cloud unavailability. Resolve the supplied package's actual enabled
+installations, including paginated or truncated installation results. Distinguish
+an empty complete listing from an unavailable discovery action or failed read.
+Resolve its actual enabled executor installation; when
 only cloud resources are available, materialize the complete trusted helper resources by
 the skill's supported bootstrap procedure. Do not guess a cache path, reconstruct a helper,
 copy credentials, or substitute an ordinary URL download. Fetch and hash-verify the current
@@ -44,6 +55,13 @@ python private_persistence.py --library-skill-root ACTUAL_LIBRARY_SKILL_ROOT \
 
 This is an actual connected capability check. A successful check in another invocation or
 interactive environment is not proof that this scheduled runtime has the same bridge.
+If no executable command ran, record `preflight_status=not_executed`, its actual
+discovery/execution blocker, and no invented helper error or exit status. Record
+which authorities were checked completely, the supplied skill package and resolved
+installation, executor availability, and bridge availability as observed or unknown
+in the private task result. Skill discovery alone proves neither bridge access nor
+successful preflight. If the command ran, retain its actual command, exit status and
+bounded output, distinguishing a failed preflight from discovery that never reached it.
 If it fails, preserve the exact bounded error and report the missing runtime capability.
 Do not call an unavailable bridge a missing provider version. Do not create new partial
 receipt uploads through a manual fallback, invent metadata, or change the task's model or

@@ -29,6 +29,45 @@ The complete original list response is passed unchanged to the skill downloader.
 Read the Library skill first and resolve its real installation before execution.
 Do not hardcode a previous machine's plugin cache path or copy a sample path.
 
+### Resolve capabilities in the current invocation
+
+Use the exact Library package and resource supplied by the current skill catalog;
+do not reconstruct a package identifier from a previous invocation. Through the
+currently advertised skills schemas, list **both cloud and executor authorities**
+and follow every `next_cursor`. An empty complete executor listing says nothing
+about the cloud authority. A missing action, failed read, or incomplete listing
+must remain distinct from a complete empty result.
+
+Read the supplied package and resolve its actual enabled installations through
+the installation lookup, following pagination and any truncated installation
+results. Use the returned executor root when available. If only cloud resources
+are available, read and follow that skill's supported bootstrap procedure to
+materialize the complete trusted helper resources. Cloud documentation alone does
+not establish an executable bridge, and discovering a root does not prove that
+the scheduled runtime can execute or authenticate it. Never copy credentials,
+guess a cache path, reconstruct helpers, or substitute an ordinary download.
+
+Likewise, an unavailable native task/result action or `404 Action not found`
+can mean that an old action alias is no longer callable. Rediscover the current
+read-only schema once and retry retrieval of the same existing task. Do not
+interpret that error as a deleted task, create a replacement, or infer empty
+history. If retrieval remains blocked, preserve the known checkpoint and
+uncertainty and report that precise boundary.
+
+Keep these observations in the **private task result**, separate from any public
+source evidence: authorities checked and their pagination completeness, the exact
+provided package, the resolved installation or its absence, executor availability,
+and observed bridge availability. Use `unknown` where capability has not been
+tested. If no command was executed, report `preflight_status=not_executed` and the
+actual discovery/execution error; do not assign a helper error or exit status.
+If it executed, retain the actual command, exit status and bounded helper output,
+with `preflight_status=passed` or `failed` as supported by that output. In
+particular, never manufacture `library_bridge_listing_unavailable` for a command
+that did not run. This discovery procedure improves the evidence for a blocker;
+it cannot supply execution capabilities missing from the scheduled runtime.
+Preserve the saved model/environment settings and use no native partial-save
+fallback when executable persistence is unavailable.
+
 For standalone use, fetch and hash-check `private_persistence.py` and
 `research_progress.py` from the same pinned repository commit into one directory.
 Recovery commands also need the matching `collection_recovery.py`,
