@@ -1,7 +1,7 @@
 """Bounded public acquisition pilot. Candidates are NEVER verified facts or mail authority."""
 from __future__ import annotations
 import argparse
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 from html.parser import HTMLParser
@@ -116,6 +116,21 @@ def page_urls(raw):
     return result
 
 
+def ordered_page_urls(raw, archive_url):
+    """Number actual original URLs by observed order, not by asset filenames.
+
+    Archives sometimes replace the cover with a newly numbered image. A cover
+    named ``-21.jpg`` followed by images ``-2.jpg`` through ``-20.jpg`` is still
+    a twenty-page inventory. Never construct a missing URL from either number.
+    The legacy suffix-indexed helper above remains available to old callers.
+    """
+    from . import source_artifacts
+    try:
+        return source_artifacts.ordered_inventory_urls(raw, archive_url)
+    except source_artifacts.ArtifactError as exc:
+        raise CollectorError(str(exc)) from exc
+
+
 def datepart(v):
     if not isinstance(v, str):
         raise CollectorError('missing_date')
@@ -217,7 +232,7 @@ def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
     if not chosen:
         raise CollectorError('no_current_archive_edition')
     url, raw, starts, ends = chosen
-    pages = page_urls(raw)
+    pages = ordered_page_urls(raw, url)
     # The original archive is independent evidence, not proof of exact local variant.
     if 1 not in pages:
         raise CollectorError('missing_original_page_one')
@@ -238,7 +253,7 @@ def acquire_archive(today, get=fetch, *, artifact_root=None, artifact_dir=None,
         inventory_observed_at = source_artifacts.iso(source_artifacts.utcnow())
         if edition(inventory_raw, today) != (starts, ends):
             raise CollectorError('all_pages_edition_mismatch')
-        inventory = page_urls(inventory_raw)
+        inventory = ordered_page_urls(inventory_raw, url)
         if inventory.get(1) != pages[1]:
             raise CollectorError('all_pages_original_mismatch')
         try:
@@ -287,53 +302,67 @@ def collect_syndicated(today, get=fetch, evidence=None):
 
 
 class FeaturedGrid(HTMLParser):
-    """Collect the visible featured h2/h3 sections, not hidden scripts or nav."""
+    """Keep every visible featured section and its own rows separately."""
+    VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
+    EXCLUDED = {'script', 'style', 'template', 'noscript', 'nav', 'header', 'footer', 'aside'}
+
     def __init__(self, raw):
         super().__init__(convert_charrefs=True)
         self.heading = None
         self.parts = []
-        self.title = ''
-        self.active = False
+        self.section = None
+        self.sections = []
         self.current = None
-        self.rows = []
-        self.hidden = 0
+        self.elements = []
         self.feed(raw.decode('utf-8', errors='replace'))
         self.close_row()
 
     def close_row(self):
-        if self.current:
-            self.rows.append(self.current)
+        if self.current and self.section is not None:
+            self.section['rows'].append(self.current)
+            if len(self.section['rows']) > 80:
+                raise CollectorError('grid_excessive_rows')
         self.current = None
 
     def handle_starttag(self, tag, attrs):
-        if tag in ('script', 'style'):
-            self.hidden += 1
-        if self.hidden:
+        attrs = dict(attrs)
+        blocked = bool(self.elements and self.elements[-1][1]) or tag in self.EXCLUDED or \
+            'hidden' in attrs or str(attrs.get('aria-hidden', '')).lower() == 'true' or \
+            bool(re.search(r'(?:display\s*:\s*none|visibility\s*:\s*hidden)', attrs.get('style') or '', re.I))
+        if tag not in self.VOID:
+            self.elements.append((tag, blocked))
+            if len(self.elements) > 128:
+                raise CollectorError('grid_markup_depth_exceeded')
+        if blocked:
             return
-        if tag in ('h2', 'h3'):
+        if tag in ('h1', 'h2', 'h3'):
+            self.close_row()
             self.heading = tag
             self.parts = []
 
     def handle_endtag(self, tag):
-        if tag in ('script', 'style') and self.hidden:
-            self.hidden -= 1
-            return
-        if self.hidden:
+        blocked = bool(self.elements and self.elements[-1][1])
+        for index in range(len(self.elements)-1, -1, -1):
+            if self.elements[index][0] == tag:
+                del self.elements[index:]
+                break
+        if blocked:
             return
         if tag == self.heading:
             value = ' '.join(' '.join(self.parts).split())
-            if tag == 'h2':
-                self.close_row()
-                self.active = bool(re.match(r'Top 20 Food Basics .+\(', value, re.I))
-                if self.active:
-                    self.title = value
-            elif self.active:
-                self.close_row()
+            if tag in ('h1', 'h2'):
+                self.section = None
+                if tag == 'h2' and re.match(r'Top\s+20\s+Food\s+Basics\b', value, re.I):
+                    self.section = {'title': value, 'rows': []}
+                    self.sections.append(self.section)
+                    if len(self.sections) > 16:
+                        raise CollectorError('grid_excessive_sections')
+            elif self.section is not None:
                 self.current = {'name':value, 'text':[]}
             self.heading = None
 
     def handle_data(self, value):
-        if self.hidden:
+        if self.elements and self.elements[-1][1]:
             return
         if self.heading:
             self.parts.append(value)
@@ -341,16 +370,68 @@ class FeaturedGrid(HTMLParser):
             self.current['text'].append(value)
 
 
-def grid_candidates(raw, starts, ends):
-    parser = FeaturedGrid(raw)
-    # Validate exact visible weekly heading dates against independently fetched archive.
-    def short(d):
-        dt = date.fromisoformat(d)
-        return dt.strftime('%b') + ' ' + str(dt.day)
-    if not re.search(r'\(' + re.escape(short(starts)) + r'\s*[-–—]\s*' + re.escape(short(ends)) + r'\)', parser.title):
-        raise CollectorError('grid_edition_mismatch')
+MONTH_NAMES = ('January', 'February', 'March', 'April', 'May', 'June', 'July',
+               'August', 'September', 'October', 'November', 'December')
+MONTHS = {name.lower(): number for number, name in enumerate(MONTH_NAMES, 1)}
+MONTHS.update({name[:3].lower(): number for number, name in enumerate(MONTH_NAMES, 1)})
+MONTHS['sept'] = 9
+GRID_RANGE = re.compile(
+    r'(?P<am>[A-Za-z]+)\.?\s+(?P<ad>\d{1,2})(?:(?:,\s*|\s+)(?P<ay>\d{4}))?'
+    r'\s*[-–—]\s*'
+    r'(?:(?P<bm>[A-Za-z]+)\.?\s+)?(?P<bd>\d{1,2})(?:(?:,\s*|\s+)(?P<by>\d{4}))?\Z'
+)
+
+
+def grid_section_edition(title, starts, ends):
+    """Resolve a visible date interval against an independently dated archive.
+
+    Month/day-only headings borrow the nearest unambiguous year from that
+    archive context. This supplies a comparison key, never market/date authority.
+    An explicit conflicting year is kept and will not match the expected edition.
+    """
+    expected = date.fromisoformat(starts)
+    match = re.search(r'\(([^()]*)\)\s*\Z', title)
+    interval = GRID_RANGE.fullmatch(match[1].strip()) if match else None
+    if interval is None:
+        return None, 'unparseable'
+    am = MONTHS.get(interval['am'].lower())
+    bm = MONTHS.get((interval['bm'] or interval['am']).lower())
+    if am is None or bm is None:
+        return None, 'unparseable'
+    ad, bd = int(interval['ad']), int(interval['bd'])
+    ay, by = interval['ay'], interval['by']
+    rollover = int((bm, bd) < (am, ad))
+    # An omitted second month cannot establish a month/year rollover.
+    if rollover and interval['bm'] is None:
+        return None, 'unparseable'
+    if ay and by:
+        years = [(int(ay), int(by))]
+    elif ay:
+        years = [(int(ay), int(ay) + rollover)]
+    elif by:
+        years = [(int(by) - rollover, int(by))]
+    else:
+        years = [(year, year + rollover) for year in range(expected.year-1, expected.year+2)]
+    possible = []
+    for first_year, last_year in years:
+        try:
+            first, last = date(first_year, am, ad), date(last_year, bm, bd)
+        except ValueError:
+            continue
+        if 0 <= (last-first).days <= 8:
+            possible.append((abs((first-expected).days), first, last))
+    if not possible:
+        return None, 'unparseable'
+    possible.sort()
+    if len(possible) > 1 and possible[0][0] == possible[1][0]:
+        return None, 'ambiguous'
+    _, first, last = possible[0]
+    return {'starts_on':first.isoformat(), 'ends_on':last.isoformat()}, 'parsed'
+
+
+def grid_rows(section):
     rows = {}
-    for r in parser.rows:
+    for r in section['rows']:
         name = safe_text(r['name'])
         if not name:
             continue
@@ -373,18 +454,63 @@ def grid_candidates(raw, starts, ends):
     return [rows[k] for k in sorted(rows)]
 
 
-def collect(today, get=fetch, evidence=None):
+def grid_candidates(raw, starts, ends, *, observe=None):
+    first, last = date.fromisoformat(starts), date.fromisoformat(ends)
+    if not 0 <= (last-first).days <= 8:
+        raise CollectorError('invalid_expected_grid_edition')
+    parser = FeaturedGrid(raw)
+    expected = {'starts_on': starts, 'ends_on': ends}
+    sections = []
+    matches = []
+    for section in parser.sections:
+        interval, status = grid_section_edition(section['title'], starts, ends)
+        sections.append({'heading_sha256': digest(section['title'].encode()),
+                         'edition': interval, 'date_status': status})
+        if interval == expected:
+            matches.append(section)
+    if observe is not None:
+        observe({'source_id':'weeklyflyer_featured_grid', 'url':GRID,
+                 'sha256':digest(raw),
+                 'observed_at':datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+                 'expected_edition':expected, 'sections':sections})
+    if not parser.sections:
+        raise CollectorError('grid_heading_missing')
+    if not matches:
+        if any(s['date_status'] == 'ambiguous' for s in sections):
+            raise CollectorError('grid_edition_ambiguous')
+        if any(s['date_status'] == 'unparseable' for s in sections):
+            raise CollectorError('grid_heading_unparseable')
+        raise CollectorError('grid_edition_mismatch')
+    # Multiple target sections may be distinct regional variants. Do not choose
+    # by DOM order, and do not join partial rows across them. Exact repeats reuse.
+    normalized = [json.dumps([{'name': row['name'],
+                              'text': ' '.join(' '.join(row['text']).split())}
+                             for row in section['rows']], sort_keys=True)
+                  for section in matches]
+    if len(set(normalized)) != 1:
+        raise CollectorError('grid_conflicting_sections')
+    return grid_rows(matches[0])
+
+
+def collect(today, get=fetch, evidence=None, *, candidate_source='legacy-syndicated'):
+    # Retain the old Python entry-point behavior for explicit legacy callers.
+    # Production main selects the vetted featured grid and does not repeatedly
+    # call the unsupported syndicated endpoint. Neither route is quality proof.
+    if candidate_source not in ('featured-grid', 'legacy-syndicated'):
+        raise CollectorError('unsupported_candidate_source')
     evidence = evidence if evidence is not None else acquire_archive(today, get)
-    try:
-        return collect_syndicated(today,get,evidence)
-    except (CollectorError, OSError, ValueError, TypeError) as exc:
-        # Do not repeatedly retry the same source; one fixed fallback. HTTP code
-        # only, no response body, credentials, or arbitrary URL logging.
-        code = f'HTTP_{exc.code}' if isinstance(exc,urllib.error.HTTPError) else str(exc) if isinstance(exc,CollectorError) else type(exc).__name__
-        print(json.dumps({'status':'syndicated_blocked','code':code,'fallback':'weeklyflyer_featured_grid'}),flush=True)
+    if candidate_source == 'legacy-syndicated':
+        try:
+            return collect_syndicated(today,get,evidence)
+        except (CollectorError, OSError, ValueError, TypeError) as exc:
+            # One fixed fallback for opt-in legacy callers. HTTP code only;
+            # never response bodies, credentials, or arbitrary URL logging.
+            code = f'HTTP_{exc.code}' if isinstance(exc,urllib.error.HTTPError) else str(exc) if isinstance(exc,CollectorError) else type(exc).__name__
+            print(json.dumps({'status':'syndicated_blocked','code':code,'fallback':'weeklyflyer_featured_grid'}),flush=True)
     raw=get(GRID)
     starts,ends=evidence['edition']['starts_on'],evidence['edition']['ends_on']
-    offers=grid_candidates(raw,starts,ends)
+    offers=grid_candidates(raw,starts,ends,
+                           observe=lambda value: evidence.update(candidate_source_observation=value))
     return {'format':'external-candidate-batch-v1','retailer_id':PILOT,'market_lookup':MARKET,
             'edition':evidence['edition'],'archive':evidence['archive'],
             'grid':{'url':GRID,'sha256':digest(raw),'scope':'featured_only_region_unverified'},'offers':offers,
@@ -587,6 +713,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,default=Path('.'))
     p.add_argument('--require-source-artifacts',action='store_true')
+    p.add_argument('--candidate-source', choices=('featured-grid', 'legacy-syndicated'),
+                   default='featured-grid',
+                   help='Vetted featured grid by default; unsupported syndicated route is explicit opt-in')
     a=p.parse_args()
     try:
         today=datetime.now(ZoneInfo('America/Toronto')).date()
@@ -603,9 +732,13 @@ def main():
         evidence = acquire_archive(today, artifact_root=a.root,
                                    artifact_dir=Path(runner_temp)/'food-basics-original-pages',
                                    run_id=run_id, run_attempt=int(attempt), requested_pages=requested_pages) if actions_context else acquire_archive(today)
-        ep,en=persist(evidence,a.root)
-        print(json.dumps({'status':'source_evidence_ready','path':str(ep),'new':en,'coverage_complete':False,'gmail_authorized':False}),flush=True)
-        batch=collect(today,evidence=evidence)
+        try:
+            batch=collect(today,evidence=evidence,candidate_source=a.candidate_source)
+        finally:
+            # Retain complete original evidence even when candidate extraction
+            # fails, together with bounded public source date/hash observations.
+            ep,en=persist(evidence,a.root)
+            print(json.dumps({'status':'source_evidence_ready','path':str(ep),'new':en,'coverage_complete':False,'gmail_authorized':False}),flush=True)
         path,new=persist(batch,a.root)
         print(json.dumps({'status':'candidate_ready','path':str(path),'new':new,'offers':len(batch['offers']),'gmail_authorized':False}),flush=True)
         packet=build_packet(a.root,path)

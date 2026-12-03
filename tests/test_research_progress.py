@@ -9,8 +9,10 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
+from datetime import datetime, timedelta
 
 from grocery_flyer_watch import research_progress as rp
+from grocery_flyer_watch import source_artifacts as sa
 
 
 def request():
@@ -340,6 +342,294 @@ class ResearchProgressTests(unittest.TestCase):
         code, error = call(["validate", result["path"], "--readback", str(downloaded)])
         self.assertEqual(code, 2)
         self.assertIn("all readback options", error["error"])
+
+
+@unittest.skipUnless(hasattr(os, "setxattr"), "Synthetic Library metadata fixtures require xattrs")
+class BoundedReviewPlanTests(unittest.TestCase):
+    """Every receipt/materializer attribute below is an offline synthetic fixture."""
+    SCOPE = "Example Ontario weekly; local applicability pending"
+    NOW = "2026-12-02T18:00:00Z"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.receipts = self.root / "receipts"
+        self.receipts.mkdir()
+        self.manifest_path, self.manifest = self.make_manifest()
+
+    def make_manifest(self, count=19, starts="2026-12-01", ends="2026-12-07", changed=()):
+        archive = "https://flyers.smartcanucks.ca/canada/food-basics-flyer-december-1-to-7"
+        pages = []
+        for n in range(1, count + 1):
+            content_hash = rp.digest(f"synthetic page {n}, version {n in changed}".encode())
+            pages.append({"page_number": n,
+                          "source_url": "https://flyers.smartcanucks.ca/uploads/pages/123/food-basics-flyer-december-1-to-7-" + str(n) + ".jpg",
+                          "acquisition": {"acquired_at": "2026-12-02T16:00:00Z", "content_sha256": content_hash,
+                                          "byte_count": 30, "media_type": "image/jpeg",
+                                          "artifact": {"run_id": "100", "run_attempt": 1,
+                                                       "name": sa.artifact_name("100", 1),
+                                                       "member": sa.member_name(n, content_hash)}}})
+        manifest = {"format": "external-original-page-manifest-v2", "retailer_id": "food-basics",
+                    "edition": {"starts_on": starts, "ends_on": ends}, "archive_url": archive,
+                    "inventory_url": archive + "/all", "inventory_sha256": "a" * 64,
+                    "inventory_observed_at": "2026-12-02T16:00:00Z", "recorded_at": "2026-12-02T16:00:00Z",
+                    "page_count": count, "pages": pages,
+                    "bundle": {"run_id": "100", "run_attempt": 1, "name": sa.artifact_name("100", 1),
+                               "pages": list(range(1, count + 1))}, **dict.fromkeys(sa.AUTHORITY, False)}
+        return self.write_manifest(manifest), manifest
+
+    def write_manifest(self, manifest):
+        raw = sa.canonical(sa.validate_value(manifest))
+        path = self.root / (sa.digest(raw) + ".json")
+        path.write_bytes(raw)
+        return path
+
+    def payload(self, stage, unit, numbers=(), *, disposition="reviewed", at="2026-12-02T17:01:00Z", ref="first-read"):
+        sources = [{"url": self.manifest["pages"][n-1]["source_url"],
+                    "content_sha256": self.manifest["pages"][n-1]["acquisition"]["content_sha256"],
+                    "observed_at": at, "evidence_ref": ref + "-" + str(n)} for n in numbers]
+        if not sources:
+            sources = [{"url": "https://example.invalid/applicability", "content_sha256": "b" * 64,
+                        "observed_at": at, "evidence_ref": "synthetic-market-read"}]
+        return {"identity": {"retailer_id": "food-basics", "edition": dict(self.manifest["edition"]),
+                             "scope": self.SCOPE, "stage": stage, "unit": unit,
+                             "packet_sha256": None, "candidate_sha256": None},
+                "sources": sources, "disposition": disposition,
+                "findings": ["Synthetic unit observation only; no downstream authority."],
+                "next_work": {"stage": "source_inventory", "unit": "next actual unit",
+                              "reason": "Continue actual source work."}, "recorded_at": at}
+
+    def save(self, payload, *, pending=False):
+        result = rp.record(payload, self.receipts)
+        original = Path(result["path"])
+        ident = "synthetic-" + result["receipt_sha256"]
+        os.setxattr(original, "user.library-file-id", ident.encode())
+        os.setxattr(original, "user.library-file-version", b"0")
+        if pending:
+            return result
+        downloaded = self.root / ("downloaded-" + original.name)
+        downloaded.write_bytes(original.read_bytes())
+        readback_at = (rp.instant(payload["recorded_at"]) + timedelta(minutes=1)).isoformat()
+        proof = rp.readback_manifest(original, downloaded, ident, "0", readback_at)
+        target = original.with_name(original.stem + ".readback.json")
+        rp.create_only(target, rp.render(proof))
+        os.setxattr(target, "user.library-file-id", ("synthetic-manifest-" + original.stem).encode())
+        os.setxattr(target, "user.library-file-version", b"0")
+        return result
+
+    def market(self, disposition="blocked", unit="market-applicability"):
+        self.save(self.payload("source_inventory", unit, disposition=disposition))
+
+    def inventory(self, *numbers):
+        for n in numbers:
+            self.save(self.payload("source_inventory", f"original-page-{n:02d}-inventory", [n]))
+
+    def omission(self, *numbers, ref="distinct-second-read", at="2026-12-02T17:20:00Z"):
+        for n in numbers:
+            self.save(self.payload("omission_review", f"original-page-{n:02d}-distinct-omission-review", [n], ref=ref, at=at))
+
+    def plan(self, **kwargs):
+        return rp.plan_review(self.receipts, kwargs.pop("manifest", self.manifest_path),
+                              kwargs.pop("as_of", "2026-12-02"), self.SCOPE,
+                              now=kwargs.pop("now", self.NOW), **kwargs)
+
+    def test_early_market_attempt_then_default_four_page_chunk(self):
+        first = self.plan()
+        self.assertEqual(first["action"], "review_market_applicability")
+        self.assertEqual(first["units"][0]["unit"], "market-applicability")
+        self.market(unit="kingston-local-archive-variant-match")
+        self.inventory(2, 5, 19)
+        result = self.plan()
+        self.assertEqual(result["pages"], [1, 3, 4, 6])
+        self.assertEqual(result["observed_page_count"], 19)
+        self.assertEqual(result["inventory_units_recorded"], [2, 5, 19])
+        self.assertEqual(result["market_work_status"], "blocked")
+        self.assertTrue(result["library_metadata_verified"])
+        self.assertFalse(result["source_bytes_verified"])
+        self.assertTrue(all(result[key] is False for key in rp.SAFETY))
+
+    def test_new_inventory_count_and_context_do_not_reuse_old_edition(self):
+        self.market("reviewed")
+        self.inventory(1, 2, 3)
+        old_files = {p.name: p.read_bytes() for p in self.receipts.iterdir()}
+        other, _ = self.make_manifest(count=20, starts="2026-12-08", ends="2026-12-14")
+        result = self.plan(manifest=other, as_of="2026-12-08", now="2026-12-08T18:00:00Z")
+        self.assertEqual(result["observed_page_count"], 20)
+        self.assertEqual(result["inventory_units_recorded"], [])
+        self.assertEqual(result["action"], "review_market_applicability")
+        self.assertEqual(old_files, {p.name: p.read_bytes() for p in self.receipts.iterdir()})
+
+    def test_expired_and_future_manifests_never_plan_old_pages(self):
+        self.market()
+        self.inventory(1)
+        for as_of, now, status in [("2026-12-08", "2026-12-08T18:00:00Z", "expired"),
+                                   ("2026-11-30", "2026-11-30T18:00:00Z", "future")]:
+            with self.subTest(status=status):
+                result = self.plan(as_of=as_of, now=now)
+                self.assertEqual(result["action"], "discover_current_edition")
+                self.assertEqual(result["edition_status"], status)
+                self.assertEqual(result["pages"], [])
+
+    def test_changed_bytes_require_only_changed_logical_unit_again(self):
+        self.market()
+        self.inventory(1, 2, 3, 4)
+        changed, _ = self.make_manifest(changed={2})
+        result = self.plan(manifest=changed)
+        self.assertEqual(result["inventory_units_recorded"], [1, 3, 4])
+        self.assertEqual(result["pages"], [2, 5, 6, 7])
+
+    def test_logical_pages_use_manifest_order_and_do_not_transfer_between_variants(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=20)
+        self.manifest["format"] = sa.FORMAT
+        self.manifest["page_numbering"] = "observed_inventory_order"
+        self.manifest["pages"][0]["source_url"] = self.manifest["pages"][0]["source_url"].replace("-1.jpg", "-21.jpg")
+        self.manifest_path = self.write_manifest(self.manifest)
+        self.market()
+        self.inventory(1)
+        self.assertEqual(self.plan()["pages"], [2, 3, 4, 5])
+        variant = copy.deepcopy(self.manifest)
+        for page in variant["pages"]:
+            page["source_url"] = page["source_url"].replace("/123/", "/456/")
+        result = self.plan(manifest=self.write_manifest(variant))
+        self.assertEqual(result["inventory_units_recorded"], [])
+        self.assertEqual(result["pages"], [1, 2, 3, 4])
+
+    def test_aggregate_packet_and_blocked_work_never_count_as_page_inventory(self):
+        self.market()
+        self.save(self.payload("source_inventory", "original-pages-01-through-05-inventory", [1, 2, 3, 4, 5]))
+        blocked = self.payload("source_inventory", "original-page-01-inventory", [1], disposition="blocked")
+        self.save(blocked)
+        packet = self.payload("source_inventory", "original-page-02-inventory", [2])
+        packet["identity"].update(packet_sha256="c" * 64, candidate_sha256="d" * 64)
+        packet["sources"] += [{"url": "https://example.invalid/" + name, "content_sha256": hash_,
+                               "observed_at": packet["recorded_at"], "evidence_ref": "synthetic"}
+                              for name, hash_ in [("packet", "c" * 64), ("candidate", "d" * 64)]]
+        self.save(packet)
+        result = self.plan()
+        self.assertEqual(result["inventory_units_recorded"], [])
+        self.assertEqual(result["pages"], [1, 2, 3, 4])
+
+    def test_omission_is_a_distinct_later_read_after_full_inventory(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=3)
+        self.market("reviewed")
+        self.inventory(1, 2, 3)
+        self.omission(1)
+        self.omission(2, ref="first-read")
+        self.omission(3, at="2026-12-02T17:00:00Z")
+        result = self.plan()
+        self.assertEqual(result["stage"], "omission_review")
+        self.assertEqual(result["pages"], [2, 3])
+        self.assertEqual(result["omission_units_recorded"], [1])
+        self.assertIsNotNone(result["units"][0]["prior_inventory_receipt_sha256"])
+
+    def test_full_inventory_and_omission_precede_baseline_value(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=3)
+        self.market("reviewed")
+        self.inventory(1, 2, 3)
+        self.omission(1, 2, 3)
+        self.assertEqual(self.plan()["action"], "review_baseline_value")
+        self.save(self.payload("baseline_value", "edition-baseline-value", [1, 2, 3], at="2026-12-02T17:40:00Z"))
+        result = self.plan()
+        self.assertEqual(result["action"], "apply_existing_quality_protocol")
+        self.assertTrue(all(result[key] is False for key in rp.SAFETY))
+
+    def test_partial_baseline_marker_does_not_complete_full_edition_assessment(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=3)
+        self.market("reviewed")
+        self.inventory(1, 2, 3)
+        self.omission(1, 2, 3)
+        self.save(self.payload("baseline_value", "edition-baseline-value", [1]))
+        self.assertEqual(self.plan()["action"], "review_baseline_value")
+
+    def test_blocked_market_is_not_repeated_without_new_evidence(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=3)
+        self.market()
+        self.inventory(1, 2, 3)
+        self.omission(1, 2, 3)
+        result = self.plan()
+        self.assertEqual(result["action"], "blocked_market_applicability")
+        self.assertEqual(result["units"], [])
+
+    def test_newer_blocked_market_alias_cannot_hide_behind_old_reviewed_work(self):
+        self.manifest_path, self.manifest = self.make_manifest(count=1)
+        self.market("reviewed", unit="kingston-local-archive-variant-match")
+        self.save(self.payload("source_inventory", "market-applicability", disposition="blocked",
+                               at="2026-12-02T17:10:00Z"))
+        self.inventory(1)
+        self.omission(1)
+        result = self.plan()
+        self.assertEqual(result["market_work_status"], "blocked")
+        self.assertEqual(result["action"], "blocked_market_applicability")
+
+    def test_read_save_budget_and_local_expiry_bound_the_chunk(self):
+        self.market()
+        self.assertEqual(self.plan(max_pages=5, budget_seconds=720)["pages"], [1, 2, 3, 4, 5])
+        self.assertEqual(self.plan(budget_seconds=300)["pages"], [1])
+        self.assertEqual(self.plan(budget_seconds=210)["action"], "save_and_stop")
+        result = self.plan(as_of="2026-12-07", now="2026-12-08T04:59:00Z")
+        self.assertEqual(result["effective_budget_seconds"], 60)
+        self.assertEqual(result["action"], "save_and_stop")
+        for kwargs in ({"max_pages": 6}, {"max_pages": True}, {"budget_seconds": 1801},
+                       {"seconds_per_page": 0}, {"save_reserve_seconds": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.plan(**kwargs)
+
+    def test_now_must_use_kingston_date_and_no_future_acquisition(self):
+        with self.assertRaisesRegex(ValueError, "Kingston date"):
+            self.plan(as_of="2026-12-03", now="2026-12-03T04:30:00Z")
+        result = self.plan(now="2026-12-03T04:30:00Z")
+        self.assertEqual(result["as_of"], "2026-12-02")
+        with self.assertRaisesRegex(ValueError, "acquisition timestamp is in the future"):
+            self.plan(now="2026-12-02T15:59:00Z")
+
+    def test_six_hour_freshness_is_explicit_without_erasing_completed_units(self):
+        self.market()
+        self.inventory(1)
+        result = self.plan(now="2026-12-02T23:00:00Z")
+        self.assertEqual(result["acquisition_freshness"], "stale")
+        self.assertEqual(result["quality_revalidation_pages"], list(range(1, 20)))
+        self.assertEqual(result["inventory_units_recorded"], [1])
+        self.assertFalse(result["source_freshness_verified"])
+
+    def test_pending_readbacks_and_unrelated_corruption_fail_closed(self):
+        self.save(self.payload("source_inventory", "original-page-01-inventory", [1]), pending=True)
+        result = self.plan()
+        self.assertEqual(result["action"], "repair_pending_readbacks")
+        self.assertEqual(result["pages"], [])
+        (self.receipts / "unrelated.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "unexpected receipt file"):
+            self.plan()
+
+    def test_metadata_manifest_hash_and_legacy_partial_handoff_are_checked(self):
+        saved = self.save(self.payload("source_inventory", "market-applicability"))
+        os.removexattr(saved["path"], "user.library-file-version")
+        with self.assertRaisesRegex(ValueError, "metadata missing"):
+            self.plan()
+        os.setxattr(saved["path"], "user.library-file-version", b"0")
+        legacy = copy.deepcopy(self.manifest)
+        legacy["format"] = sa.LEGACY_FORMAT
+        legacy["bundle"]["pages"] = [1]
+        for page in legacy["pages"][1:]:
+            page["acquisition"] = None
+        result = self.plan(manifest=self.write_manifest(legacy))
+        self.assertEqual(result["action"], "obtain_complete_source_handoff")
+        self.manifest_path.write_bytes(self.manifest_path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "digest_mismatch"):
+            self.plan()
+
+    def test_standalone_isolated_planner_loads_adjacent_pinned_helper(self):
+        self.market()
+        standalone = self.root / "helpers"
+        standalone.mkdir()
+        (standalone / "research_progress.py").write_bytes(Path(rp.__file__).read_bytes())
+        (standalone / "source_artifacts.py").write_bytes(Path(sa.__file__).read_bytes())
+        run = subprocess.run([sys.executable, "-I", str(standalone / "research_progress.py"), "plan-review",
+                              "--receipt-dir", str(self.receipts), "--manifest", str(self.manifest_path),
+                              "--as-of", "2026-12-02", "--scope", self.SCOPE, "--now", self.NOW],
+                             cwd=self.root, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["pages"], [1, 2, 3, 4])
 
 
 if __name__ == "__main__":

@@ -6,14 +6,27 @@ request or collector changes. It has no Gmail, private checkpoint, user preferen
 secret or personal address data. Native ChatGPT remains the sole evaluation and authorized
 mail executor. The external workflow is collection only; no competing sender.
 
-The pilot discovers a current dated weekly archive at SmartCanucks, fetches the actual first
-JPEG and records its SHA-256, and requests the publicly accessible syndicated flyer index and
-one matching Food Basics edition for the public Kingston store region K7L (not a personal
-postal address). The endpoint is an unofficial web endpoint and may fail; do not bypass access
-controls or assume service stability. Exact date/merchant match required, ambiguous editions
-fail closed. Archive dates are metadata, not proof of a printed date or exact market variant.
-If the syndicated endpoint fails, try the fixed WeeklyFlyer featured grid once; require the
-visible date range to match the archive and accept only isolated explicit price strings.
+The pilot discovers a current dated weekly archive at SmartCanucks, fetches its
+complete original edition and records the actual byte hashes. Production then
+requests the existing vetted WeeklyFlyer featured grid once; its visible edition
+must match the archive, and only isolated explicit price strings are candidates.
+The CLI defaults to `--candidate-source featured-grid`. The unsupported syndicated
+endpoint is no longer an automatic dependency or functioning redundancy claim.
+Archive dates are metadata, not proof of a printed date or exact market variant.
+
+The explicit `--candidate-source legacy-syndicated` option retains the old public
+Kingston-region K7L index/detail route and its one bounded grid fallback for
+compatibility. Existing Python `collect()` callers and `collect_syndicated()`
+retain their legacy behavior. This option does not establish that the endpoint
+is available or supported; never guess a replacement API, copy credentials or
+bypass access controls. Exact merchant/date matching and ambiguity rejection
+remain mandatory in that route. A supported alternative requires separately
+observed and validated public source contracts before enabling it.
+Parse each featured section separately and bind its rows to that section's complete
+edition. A later matching heading cannot validate earlier rows from another week.
+Current and preview sections remain separate in either order; conflicting matching
+sections fail closed. Month names and explicit years are parsed into dates, with
+year-boundary interpretation constrained by the independently selected archive.
 This is partial and regional scope is unverified; exclude ambiguous multi-price blocks.
 Candidate fields are source-provided numeric price and associated product/terms text, never
 interpreted as unconditional cash prices, verified packs, or complete coverage. All candidates
@@ -23,8 +36,8 @@ alone is not full page inventory or an independent omission pass.
 
 Source evidence and candidates use separate content-addressed create-only files:
 `data/external-source-evidence/food-basics/<start>_<end>/<sha256>.json` and
-`data/external-candidates/food-basics/<start>_<end>/<sha256>.json`. If syndicated extraction
-fails after the original page fetch, retain the source evidence and mark the job incomplete.
+`data/external-candidates/food-basics/<start>_<end>/<sha256>.json`. If candidate extraction
+fails after original acquisition, retain the source evidence and mark the job incomplete.
 Empty/failed retrieval never resets historical data. The same bytes or identical extracted fields and page hash (even if volatile HTML hashes change) reuse the same file;
 conflicts fail rather than overwrite. No force pushes. Retry on a later hour if main moves.
 The GitHub Actions logs provide actual collection outcomes. A passing synthetic fixture test
@@ -65,8 +78,12 @@ savings, complete coverage or notification eligibility; all authority flags rema
 
 The Actions workflow requires the original-page handoff explicitly. It follows the
 archive's **observed** `/all` link, verifies the same weekly dates, and derives the
-logical inventory from its actual original JPEG URLs. The URLs must form one source
-family with contiguous logical page numbers. Navigation positions such as
+logical inventory from its actual original JPEG URLs in the observed `/all` DOM order.
+The URLs must form one source family, with unique original assets and contiguous
+**logical** page numbers assigned in that observed order. A replacement cover can
+have an asset filename suffix unrelated to logical page 1; filenames do not define
+page positions. The landing page's actual first original must match the inventory's
+first original. Navigation positions such as
 `/single/18` are zero-based positions, not a flyer page count. A discovered 19-page
 inventory therefore includes logical page 19. Page count is never hard-coded.
 
@@ -92,12 +109,14 @@ Only a small immutable public metadata file is committed:
 
 `data/external-page-manifests/food-basics/<start>_<end>/<sha256>.json`
 
-New manifests use `external-original-page-manifest-v2`. They contain the edition,
+New manifests use `external-original-page-manifest-v3`, with
+`page_numbering=observed_inventory_order`. They contain the edition,
 observed inventory URL and HTML hash, all actual original
 URLs, and each acquired page's byte count, SHA-256, true acquisition timestamp and
-GitHub run/artifact/member reference. A v2 manifest requires every page to belong to
+GitHub run/artifact/member reference. A complete manifest requires every page to belong to
 the current run's artifact and to fit the bounded acquisition window. Historical v1
-manifests remain readable, including their `acquisition: null` entries and references
+and v2 manifests remain readable with their original filename-number contract.
+Legacy v1 retains its `acquisition: null` entries and references
 to earlier bounded artifacts. They are not rewritten or upgraded by assertion.
 The source-evidence record adds an `original_pages` reference to this manifest;
 the existing candidate/archive format and comparison semantics remain unchanged.
@@ -111,7 +130,7 @@ at most five pages. Artifacts are retained for 30 days. Upload succeeds before t
 workflow pushes a manifest that refers
 to that bundle. An artifact upload does not prove the metadata push succeeded;
 the native reviewer must pin and verify the real remote commit independently. The
-production health verifier requires a complete v2 handoff, binds its run and attempt
+production health verifier requires a complete handoff, binds its run and attempt
 to the real invocation, and checks every image, inventory and manifest timestamp
 against that invocation's acquisition interval. Replaying an older complete artifact
 cannot produce a fresh successful heartbeat. Legacy saved health remains readable.

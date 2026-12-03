@@ -25,7 +25,7 @@ candidate reference, row count, and false authorization flags. A zero exit alone
 is insufficient. A nonzero exit or missing proof always remains failure.
 
 The production workflow also supplies `--require-source-artifacts`. That flag
-requires the real Actions acquisition context and a complete v2 original-page
+requires the real Actions acquisition context and a complete original-page
 handoff in the source record. The wrapper validates every enumerated page and
 binds its acquisition time, run and attempt to the actual collector invocation.
 It also binds the edition, archive URL, page-1 URL and original page-1 hash to
@@ -90,6 +90,84 @@ receipt is not remote persistence. Its output deliberately leaves
 `reviewer_progress=not_assessed`. Private research receipts and native checkpoint
 advancement must be inspected independently. A healthy collector is not proof
 that the shopping review completed or an alert was sent.
+
+## Independent component health
+
+The immutable acquisition receipt remains `external-collection-health-v1`.
+Historical receipts and their timestamps are not rewritten. The read-only
+assessment adds `components.original_source`, `candidate_enrichment`, and
+`review_packet`, while preserving the aggregate failure and freshness fields.
+
+`original_source` independently verifies retained source records even when a
+later candidate stage failed. It accepts complete v2/v3 manifests, binds the
+run/attempt and acquisition interval, and measures age from the **oldest actual
+page retrieval** in that edition. It reports the edition as current, expired or
+future using America/Toronto. Partial v1 bundles never become complete by assertion.
+`artifact_verification=independent_download_required` remains explicit: valid
+metadata does not prove that the remote artifact is available or has been read.
+
+Candidate availability and packet availability refer to the latest attempt.
+If a generic featured grid has moved to another week, the original source can
+remain usable for private research while the candidate stage stays blocked.
+The source record can retain a bounded `candidate_source_observation`: a fixed
+public source URL, actual response/heading hashes, observation time, requested
+edition and parsed date claims. It contains no raw heading, arbitrary response
+body, private diagnostics, review state or delivery metadata. A source observation
+is retail evidence, not a completed review or an authorization.
+
+`candidate_only_failure=true` is deliberately narrow: the latest failed attempt
+must contain a verified, fresh, current, complete original edition and a recognized
+candidate-content failure. This does not make aggregate collection healthy.
+The recovery planner suppresses an unnecessary full image reacquisition for that
+case, returning `fresh_original_source_candidate_blocked`. Existing unresolved
+intents, active-run checks, cooldowns and used-episode limits still take precedence.
+If this suppression occurs during the owning invocation's final guard before any
+dispatch call, the existing independently saved pre-call cancellation path can
+close its prepared intent. It cannot close an uncertain post-call attempt.
+
+## Verify actual hourly execution
+
+The existing workflow has one schedule, minute 23 of every hour. Its explicit
+`23 0-23 * * *` expression preserves the previous `23 * * * *` cadence while
+refreshing the existing registration. This is not a second schedule and does
+not establish that subsequent executions occurred.
+
+Run the pinned read-only cadence assessor with the same fresh actual GitHub
+observation used for recovery:
+
+```sh
+python collection_cadence.py --runs /private/actual-workflow-observation.json
+```
+
+Keep `collection_health.py` and `collection_recovery.py` adjacent when executing
+standalone. Fetch all repository run-history pages, or enough unfiltered history
+to cover the 24-hour cadence window plus complete active-status visibility under
+the recovery contract. An incomplete window, stale observation, wrong repository,
+duplicate runs or hidden active-run history fails closed.
+
+Only actual `event=schedule` runs on the main branch count. Manual dispatches,
+pushes and unrelated CI cannot clear a missing schedule. The result separates
+recent schedule starts from successful scheduled outcomes and from independently
+verified acquisition health. The 24-hour window expects 24 scheduled starts and
+requires at least 23, allowing one delayed or missing start. A two-hour maximum
+observed gap also applies; larger gaps remain visible in the window. A sustained
+90-minute or two-hour schedule fails the hourly density requirement even when
+no individual gap exceeds two hours.
+
+Three recent starts are needed before `recent_schedule_starts_consistent` becomes
+true. Their two intervals must each be at least 30 minutes and at most two hours,
+and their average must be at most 75 minutes. This permits an isolated delayed
+start that catches up, such as intervals of 90 and 30 minutes, while rejecting a
+sustained slower cadence. A single resumed run or a burst of delayed starts
+cannot prove restored cadence. The result reports the expected and minimum
+window counts, actual recent intervals, and their average so the decision can be
+reviewed independently.
+
+Keep cadence results in private operational task results. The helper never
+dispatches or alters schedules. A known gap requires inspection of the existing
+workflow/provider state and later real scheduled-run evidence; another manual
+success cannot close it. The native hourly task can perform this check without
+creating an additional monitor, recipient, delivery channel or scheduler.
 
 ## Bounded stale-collection recovery
 

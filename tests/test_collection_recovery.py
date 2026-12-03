@@ -12,7 +12,7 @@ import unittest
 
 from grocery_flyer_watch import collection_health as h
 from grocery_flyer_watch import collection_recovery as r
-from test_collection_health import COMMIT, NOW, collect, records
+from test_collection_health import COMMIT, NOW, collect, records, page_records
 
 
 CHECK = NOW + timedelta(hours=5)
@@ -101,6 +101,74 @@ class CollectionRecoveryTests(unittest.TestCase):
         self.assertEqual(result["action"], "persist_intent_then_dispatch_once")
         self.assertEqual(result["collection_health"]["freshness"], "fresh")
         self.assertFalse(result["collection_health"]["collection_healthy"])
+
+    def candidate_failure(self, *, moment=CHECK - timedelta(minutes=1), run_id="101"):
+        events, _ = page_records(self.root, complete=True, run=int(run_id), when=moment)
+        return collect(self.root, events[:1] + [
+            {"status": "blocked", "code": "grid_edition_mismatch", "gmail_authorized": False}],
+            run_id=run_id, moment=moment, returncode=2)
+
+    def test_fresh_original_edition_avoids_pointless_candidate_failure_refetch(self):
+        self.candidate_failure()
+        result = self.plan()
+        self.assertEqual(result["action"], "none")
+        self.assertEqual(result["reason"], "fresh_original_source_candidate_blocked")
+        self.assertTrue(result["requires_operator_attention"])
+        self.assertIsNone(result["dispatch"])
+        self.assertIsNone(result["intent"])
+        self.assertFalse(result["collection_health"]["collection_healthy"])
+        self.assertEqual(result["collection_health"]["components"]["original_source"]["freshness"], "fresh")
+
+    def test_candidate_suppression_needs_fresh_current_complete_source(self):
+        self.candidate_failure(moment=CHECK - timedelta(hours=3))
+        self.assertEqual(self.plan()["action"], "persist_intent_then_dispatch_once")
+
+    def test_candidate_failure_cannot_hide_unresolved_intent_or_active_run(self):
+        self.materialize(self.intent())
+        self.candidate_failure(moment=CHECK, run_id="101")
+        later = CHECK + timedelta(seconds=30)
+        self.history["observed_at"] = h.iso(later)
+        result = self.plan(now=later, runs=observation([], now=later))
+        self.assertEqual(result["reason"], "unresolved_dispatch_intent")
+        self.assertIsNone(result["dispatch"])
+
+    def test_fresh_candidate_failure_still_requires_complete_private_history(self):
+        self.candidate_failure()
+        history = dict(private_history(), listing_complete=False)
+        with self.assertRaisesRegex(r.RecoveryError, "incomplete_attempt_history"):
+            self.plan(history=history)
+
+    def test_new_complete_source_can_cancel_only_an_uncalled_prepared_dispatch(self):
+        intent = self.intent()
+        _, target = self.materialize(intent)
+        sha = target.name[:-len(r.SUFFIX)]
+        self.candidate_failure(moment=CHECK + timedelta(seconds=10))
+        later = CHECK + timedelta(seconds=30)
+        self.history["observed_at"] = h.iso(later)
+        runs = observation(now=later)
+        guard = r.first_dispatch(self.root, later, runs, self.attempts, self.history, sha)
+        self.assertEqual(guard["reason"], "fresh_original_source_candidate_blocked")
+        self.assertIsNone(guard["dispatch"])
+        with self.assertRaisesRegex(r.RecoveryError, "no_dispatch_call"):
+            r.cancel_before_dispatch(self.root, later, runs, self.attempts, self.history, sha,
+                                      no_dispatch_call_made=False)
+        closure = r.cancel_before_dispatch(self.root, later, runs, self.attempts, self.history, sha,
+                                           no_dispatch_call_made=True)
+        self.assertEqual(closure["action"], "persist_pre_dispatch_cancellation")
+        self.assertEqual(closure["cancellation"]["reason"], "fresh_original_source_candidate_blocked")
+        self.materialize(closure["cancellation"])
+        self.assertEqual(self.plan(now=later, runs=runs)["reason"], "fresh_original_source_candidate_blocked")
+
+    def test_completed_failed_recovery_episode_is_not_reopened_for_candidate_failure(self):
+        intent = self.intent(moment=NOW + timedelta(hours=2, minutes=1))
+        self.materialize(intent)
+        run = workflow_run("102", created=NOW + timedelta(hours=2, minutes=2), event="workflow_dispatch",
+                           conclusion="failure", title="Food Basics recovery " + intent["recovery_key"])
+        self.candidate_failure()
+        result = self.plan(runs=observation([run, workflow_run()]))
+        self.assertEqual(result["reason"], "catch_up_already_attempted_for_acquisition")
+        self.assertIsNone(result["dispatch"])
+        self.assertEqual(len(result["new_reconciliations"]), 1)
 
     def test_all_active_statuses_suppress_including_old_waiting_other_branch(self):
         for status in r.ACTIVE:

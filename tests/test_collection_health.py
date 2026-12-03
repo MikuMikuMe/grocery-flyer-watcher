@@ -70,9 +70,10 @@ def collect(root, events, *, run_id="100", moment=NOW, returncode=0):
                      runner=runner_for(events, returncode), clock=lambda: next(times))
 
 
-def page_records(root, *, complete, run=100):
-    from test_source_artifacts import acquire, image, URL, URLS
-    path, manifest = acquire(root, root / f"bundle-{run}", run=run, limit=None if complete else 4)
+def page_records(root, *, complete, run=100, when=None):
+    from test_source_artifacts import acquire, image, URL, URLS, START
+    path, manifest = acquire(root, root / f"bundle-{run}", run=run, when=when or START,
+                             limit=None if complete else 4)
     events = records(root)
     source = json.loads(Path(events[0]['path']).read_bytes())
     source['archive'] = {'url': URL, 'page_one_url': URLS[1],
@@ -146,6 +147,100 @@ class CollectionHealthTests(unittest.TestCase):
         self.assertIsNotNone(receipt["source_evidence"])
         self.assertIsNone(receipt["candidate"])
         self.assertEqual(h.assess(self.root, NOW + timedelta(minutes=1))["freshness"], "missing")
+
+    def test_failed_candidate_preserves_verified_complete_source_component(self):
+        from test_source_artifacts import START
+        events, manifest = page_records(self.root, complete=True)
+        receipt, _, code = collect(self.root, events[:1] + [
+            {"status": "blocked", "code": "grid_edition_mismatch", "gmail_authorized": False}],
+            moment=START, returncode=2)
+        self.assertEqual(code, 2)
+        original_bytes = h.canonical(receipt)
+        assessment = h.assess(self.root, START + timedelta(minutes=1))
+        original = assessment["components"]["original_source"]
+        self.assertEqual(original["status"], "complete")
+        self.assertEqual(original["freshness"], "fresh")
+        self.assertEqual(original["edition_status"], "current")
+        self.assertEqual(original["page_count"], 19)
+        self.assertEqual(original["acquired_at"], h.iso(START))
+        self.assertEqual(original["age_seconds"], 60)
+        self.assertEqual(original["artifact_verification"], "independent_download_required")
+        self.assertEqual(assessment["components"]["candidate_enrichment"]["status"], "blocked")
+        self.assertEqual(assessment["components"]["review_packet"]["status"], "not_produced")
+        self.assertTrue(assessment["candidate_only_failure"])
+        self.assertEqual(assessment["freshness"], "missing")
+        self.assertIsNone(assessment["last_successful_acquisition_at"])
+        self.assertFalse(assessment["collection_healthy"])
+        self.assertEqual(h.canonical(receipt), original_bytes)
+        for flag in h.AUTHORITY:
+            self.assertIs(assessment[flag], False)
+
+    def test_old_partial_bundle_cannot_suppress_source_recovery(self):
+        from test_source_artifacts import START
+        events, _ = page_records(self.root, complete=False)
+        collect(self.root, events[:1] + [{"status": "blocked", "code": "grid_edition_mismatch"}],
+                moment=START, returncode=2)
+        assessment = h.assess(self.root, START + timedelta(minutes=1))
+        self.assertEqual(assessment["components"]["original_source"]["status"], "missing")
+        self.assertFalse(assessment["candidate_only_failure"])
+
+    def test_stale_or_expired_original_source_does_not_suppress_recovery(self):
+        from test_source_artifacts import START
+        events, _ = page_records(self.root, complete=True)
+        collect(self.root, events[:1] + [{"status": "blocked", "code": "grid_edition_mismatch"}],
+                moment=START, returncode=2)
+        stale = h.assess(self.root, START + timedelta(hours=3))
+        self.assertEqual(stale["components"]["original_source"]["freshness"], "stale")
+        self.assertFalse(stale["candidate_only_failure"])
+        # Freshness and local edition validity are separate. The old edition is
+        # expired after Kingston midnight even under a generous health threshold.
+        expired = h.assess(self.root, datetime(2026, 12, 3, 5, 1, tzinfo=timezone.utc),
+                           max_age_seconds=86400)
+        self.assertEqual(expired["components"]["original_source"]["freshness"], "fresh")
+        self.assertEqual(expired["components"]["original_source"]["edition_status"], "expired")
+        self.assertFalse(expired["candidate_only_failure"])
+
+    def test_failed_source_references_are_verified_and_missing_manifest_blocks(self):
+        from test_source_artifacts import START
+        events, manifest = page_records(self.root, complete=True)
+        receipt, _, _ = collect(self.root, events[:1] + [{"status": "blocked", "code": "grid_edition_mismatch"}],
+                                 moment=START, returncode=2)
+        source = json.loads((self.root / receipt["source_evidence"]["path"]).read_bytes())
+        (self.root / source["original_pages"]["manifest_path"]).unlink()
+        with self.assertRaisesRegex(h.HealthError, "invalid_source_handoff"):
+            h.assess(self.root, START + timedelta(minutes=1))
+
+    def test_failed_source_cannot_replay_another_runs_complete_bundle(self):
+        from test_source_artifacts import START
+        events, _ = page_records(self.root, complete=True)
+        receipt, _, _ = collect(self.root, events[:1] + [{"status": "blocked", "code": "grid_edition_mismatch"}],
+                                 moment=START, returncode=2)
+        replay = copy.deepcopy(receipt)
+        replay["run_id"] = "101"
+        h.persist_receipt(self.root, replay)
+        with self.assertRaisesRegex(h.HealthError, "run_mismatch"):
+            h.assess(self.root, START + timedelta(minutes=1))
+
+    def test_candidate_source_observation_is_bounded_public_and_time_bound(self):
+        observation = {"source_id": "weeklyflyer_featured_grid", "url": c.GRID,
+                       "sha256": "a" * 64, "observed_at": h.iso(NOW),
+                       "expected_edition": EDITION,
+                       "sections": [{"heading_sha256": "c" * 64, "date_status": "parsed",
+                                     "edition": {"starts_on": "2026-12-03", "ends_on": "2026-12-09"}}]}
+        self.assertEqual(h.candidate_source_observation(observation, EDITION, (NOW, NOW)), observation)
+        for mutation in ({"raw_heading": "private@example.invalid"}, {"url": "https://example.invalid"},
+                         {"sections": observation["sections"] * 17},
+                         {"expected_edition": {"starts_on": "2026-12-03", "ends_on": "2026-12-09"}},
+                         {"observed_at": h.iso(NOW - timedelta(seconds=1))}):
+            with self.subTest(mutation=mutation), self.assertRaises(h.HealthError):
+                h.candidate_source_observation(dict(observation, **mutation), EDITION, (NOW, NOW))
+        events = records(self.root)[:1]
+        source = json.loads(Path(events[0]["path"]).read_bytes())
+        source["candidate_source_observation"] = observation
+        events[0]["path"] = str(c.persist(source, self.root)[0])
+        collect(self.root, events + [{"status": "blocked", "code": "grid_edition_mismatch"}], returncode=2)
+        assessment = h.assess(self.root, NOW + timedelta(minutes=1))
+        self.assertEqual(assessment["components"]["candidate_enrichment"]["source_observation"], observation)
 
     def test_zero_exit_with_missing_events_fails_and_leaves_health_evidence(self):
         receipt, path, code = collect(self.root, records(self.root)[:1])

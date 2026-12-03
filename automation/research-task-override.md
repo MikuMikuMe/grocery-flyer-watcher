@@ -24,7 +24,8 @@ the skill's supported bootstrap procedure. Do not guess a cache path, reconstruc
 copy credentials, or substitute an ordinary URL download. Fetch and hash-verify the current
 `private_persistence.py` and its adjacent `research_progress.py` from the pinned repository.
 For recovery records also place pinned `collection_recovery.py`, `collection_health.py`
-and `source_artifacts.py` beside them. Use a fresh work directory outside every Git checkout.
+and `source_artifacts.py` beside them. Include adjacent pinned `collection_cadence.py`
+for the separate read-only schedule assessment. Use a fresh work directory outside every Git checkout.
 Read the latest actual task result before starting. Retain every previously reported
 `unresolved_names` entry together with its exact `folder_path` and `folder_id`. For each
 folder, carry only that folder's unresolved names using repeated `--unresolved-name NAME`
@@ -83,6 +84,22 @@ before optional review of old images. Fresh complete GitHub run history and comp
 recovery history remain mandatory. Keep recovery records in the existing private parent
 folder, separate from research receipts.
 
+Read the separate original-source, candidate-enrichment and review-packet components
+returned by the assessor. A fresh complete original edition remains usable for
+permitted private review when candidate extraction is blocked, after the exact
+artifact download and byte verification. Keep the aggregate failure explicit.
+Honor `fresh_original_source_candidate_blocked` from the guarded planner; do not
+reacquire the whole edition solely to retry deterministic candidate interpretation.
+All unresolved-intent, active-run, cooldown and one-attempt rules still apply.
+
+Using fresh complete actual GitHub run observations, run pinned
+`collection_cadence.py --runs ACTUAL_WORKFLOW_OBSERVATION_JSON`. Its 24-hour window
+must be complete under COLLECTION_HEALTH.md. Record real scheduled starts separately
+from collection success. Manual/push successes and a single resumed scheduled run
+do not prove restored hourly cadence. Preserve the one existing schedule and report
+a new or meaningfully changed cadence gap privately; this assessor grants no extra
+dispatch or delivery permission.
+
 Use `private_persistence.py recovery-history` with that exact parent-folder binding to obtain
 the freshly downloaded attempts directory and actual complete attempt-history wrapper.
 Use those returned paths and fields directly as the recovery planner's private inputs;
@@ -109,7 +126,23 @@ manifest with standalone `source_artifacts.py inspect`. Its `page_count` and enu
 original URLs define the observed inventory; a `/single/N` navigation index is not a
 page count. Different editions and regional variants remain separate.
 
-For the next missing page, inspect its actual acquisition record, list artifacts of the
+After repair/resume and collection-health handling, run pinned
+`research_progress.py plan-review` with the executable persistence result's actual
+`fresh_directory`, the selected hash-verified current manifest, exact scope,
+actual Kingston `--as-of`, actual timezone-aware `--now`, and remaining invocation
+budget. Keep `source_artifacts.py` adjacent. Follow the command and canonical unit
+names in RESEARCH_PROGRESS.md. Default to a finite group of four original pages
+(maximum five) when actual read and verified-save time permits; reduce the group
+to preserve the final save reserve. One bounded iteration is not permanently one
+page. Attempt regional/local applicability early, finish first inventory, perform
+the distinct omission pass, then assess the edition's baseline/value decision.
+An existing blocked market attempt does not justify repeating unchanged source
+failure every invocation or claiming market proof. If the edition has expired,
+discover the actually current edition and retain the old receipts as history;
+never transfer its completed pages. Use the manifest's logical order, not asset
+filename suffixes. The planner never proves a read, freshness, coverage or effect.
+
+For the planned missing page group, inspect each actual acquisition record, list artifacts of the
 referenced Actions run and select the exact recorded artifact name. Check repository,
 run/attempt, expiry and actual returned identity. Use the connected GitHub binary artifact
 download operation, materialize its returned file reference, then run standalone
@@ -156,7 +189,12 @@ new source inventory/omission chunk or a real baseline/value result over rereadi
 
 ## Save each bounded result before ending
 
-After actual research, construct the exact request documented in RESEARCH_PROGRESS.md.
+After each actually completed page in the bounded group, construct its own exact
+request documented in RESEARCH_PROGRESS.md; independently persist and read back
+that page before claiming its completion. Do not turn an unfinished group into a
+completed aggregate receipt. Re-plan from the helper's actual final fresh directory
+after the group, using the remaining time and keeping a final save reserve.
+For other actual research, construct the exact request documented in RESEARCH_PROGRESS.md.
 Include observed source URLs and byte hashes, real observation/read references, exact edition,
 scope, stage/unit, actual findings, disposition and a concrete next unit. Keep incomplete
 market/coverage facts explicitly incomplete. Do not invent a read, hash, result or timestamp.

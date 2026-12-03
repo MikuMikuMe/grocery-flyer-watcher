@@ -9,14 +9,17 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
 import stat
 import time
+import urllib.parse
 import zipfile
 
-FORMAT = "external-original-page-manifest-v2"
+FORMAT = "external-original-page-manifest-v3"
+COMPLETE_V2_FORMAT = "external-original-page-manifest-v2"
 LEGACY_FORMAT = "external-original-page-manifest-v1"
 PILOT = "food-basics"
 AUTHORITY = ("market_verified", "coverage_complete", "quality_authorized",
@@ -80,13 +83,65 @@ def member_name(number, sha):
     return f"pages/{number:04d}-{sha}.jpg"
 
 
+def is_complete_format(value):
+    return value in (FORMAT, COMPLETE_V2_FORMAT)
+
+
+def ordered_inventory_urls(raw, archive_url):
+    """Return actual original-image DOM order; asset suffixes are not page IDs."""
+    archive = ARCHIVE.fullmatch(archive_url)
+    if archive is None or not isinstance(raw, bytes) or not 0 < len(raw) <= 12_000_000:
+        raise ArtifactError("invalid_page_inventory_source")
+    original = re.compile(r"/uploads/pages/[0-9]+/[a-zA-Z0-9_-]+-[1-9][0-9]{0,3}\.jpg\Z")
+    expected = re.compile(r"/uploads/pages/([0-9]+)/" + re.escape(archive[1]) + r"-[1-9][0-9]{0,3}\.jpg\Z")
+    class Images(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.urls = []
+            self.family = None
+        def handle_starttag(self, tag, attrs):
+            if tag != 'img':
+                return
+            matches = []
+            for key, value in attrs:
+                if key not in ('src', 'data-src', 'data-original') or not value:
+                    continue
+                url = urllib.parse.urljoin(archive_url, value)
+                parsed = urllib.parse.urlsplit(url)
+                if not original.fullmatch(parsed.path):
+                    continue
+                match = expected.fullmatch(parsed.path)
+                if parsed.scheme != 'https' or parsed.netloc != 'flyers.smartcanucks.ca' or \
+                        parsed.query or parsed.fragment or match is None or \
+                        (self.family is not None and self.family != match[1]):
+                    raise ArtifactError('mixed_original_page_family')
+                self.family = match[1]
+                if url not in matches:
+                    matches.append(url)
+            if len(matches) > 1:
+                raise ArtifactError('conflicting_original_image_attributes')
+            if matches:
+                if matches[0] in self.urls:
+                    raise ArtifactError('duplicate_original_page_url')
+                self.urls.append(matches[0])
+                if len(self.urls) > MAX_PAGES:
+                    raise ArtifactError('excessive_original_pages')
+    parser = Images()
+    parser.feed(raw.decode('utf-8', errors='replace'))
+    return dict(enumerate(parser.urls, 1))
+
+
 def validate_value(value):
     keys = {"format", "retailer_id", "edition", "archive_url", "inventory_url",
             "inventory_sha256", "inventory_observed_at", "recorded_at", "page_count", "pages",
             "bundle", *AUTHORITY}
-    if not isinstance(value, dict) or set(value) != keys or value.get("format") not in (FORMAT, LEGACY_FORMAT) or \
+    if isinstance(value, dict) and value.get("format") == FORMAT:
+        keys.add("page_numbering")
+    if not isinstance(value, dict) or set(value) != keys or value.get("format") not in (FORMAT, COMPLETE_V2_FORMAT, LEGACY_FORMAT) or \
             value.get("retailer_id") != PILOT or any(value.get(k) is not False for k in AUTHORITY):
         raise ArtifactError("invalid_page_manifest")
+    if value["format"] == FORMAT and value["page_numbering"] != "observed_inventory_order":
+        raise ArtifactError("invalid_page_numbering")
     archive = ARCHIVE.fullmatch(value.get("archive_url", ""))
     if archive is None or value["inventory_url"] != value["archive_url"] + "/all" or \
             not isinstance(value["inventory_sha256"], str) or not SHA.fullmatch(value["inventory_sha256"]):
@@ -109,15 +164,18 @@ def validate_value(value):
             type(value["page_count"]) is not int or value["page_count"] != len(pages):
         raise ArtifactError("invalid_original_page_count")
     family = None
+    urls = set()
     for number, page in enumerate(pages, 1):
         if not isinstance(page, dict) or set(page) != {"page_number", "source_url", "acquisition"} or \
                 type(page["page_number"]) is not int or page["page_number"] != number:
             raise ArtifactError("non_contiguous_original_pages")
+        suffix = r"[1-9][0-9]{0,3}" if value["format"] == FORMAT else str(number)
         url = re.fullmatch(r"https://flyers\.smartcanucks\.ca/uploads/pages/([0-9]+)/" +
-                           re.escape(archive[1]) + f"-{number}\\.jpg", page["source_url"])
-        if url is None or (family is not None and family != url[1]):
+                           re.escape(archive[1]) + "-" + suffix + r"\.jpg", page["source_url"])
+        if url is None or (family is not None and family != url[1]) or page["source_url"] in urls:
             raise ArtifactError("mixed_original_page_family")
         family = url[1]
+        urls.add(page["source_url"])
         a = page["acquisition"]
         if a is None:
             continue
@@ -132,7 +190,7 @@ def validate_value(value):
                 artifact["name"] != artifact_name(artifact["run_id"], artifact["run_attempt"]) or \
                 artifact["member"] != member_name(number, a["content_sha256"]):
             raise ArtifactError("invalid_page_artifact_reference")
-    complete = value["format"] == FORMAT
+    complete = is_complete_format(value["format"])
     bundle = value["bundle"]
     max_members = MAX_PAGES if complete else MAX_ADDITIONAL_PAGES + 1
     if not isinstance(bundle, dict) or set(bundle) != {"run_id", "run_attempt", "name", "pages"} or \
@@ -269,6 +327,8 @@ def acquire(root, artifact_dir, *, archive_url, edition, inventory_url,
         raise ArtifactError("artifact_output_exists")
     if sorted(urls) != list(range(1, len(urls)+1)) or not 1 <= len(urls) <= MAX_PAGES:
         raise ArtifactError("non_contiguous_original_pages")
+    if limit is None and ordered_inventory_urls(inventory_raw, archive_url) != urls:
+        raise ArtifactError("observed_inventory_order_mismatch")
     bundle_name = artifact_name(run_id, run_attempt)
     previous = previous_pages(root, edition, archive_url, urls, clock())
     complete = limit is None
@@ -306,6 +366,8 @@ def acquire(root, artifact_dir, *, archive_url, edition, inventory_url,
                 "bundle": {"run_id": run_id, "run_attempt": run_attempt,
                            "name": bundle_name, "pages": sorted(selected)},
                 **{key: False for key in AUTHORITY}}
+    if complete:
+        manifest["page_numbering"] = "observed_inventory_order"
     validate_value(manifest)
     raw = canonical(manifest)
     if len(raw) > MAX_MANIFEST_BYTES:

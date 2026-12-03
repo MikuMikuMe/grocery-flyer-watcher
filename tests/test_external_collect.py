@@ -1,5 +1,8 @@
 import json
 import copy
+import contextlib
+import io
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -94,6 +97,142 @@ class FallbackTests(unittest.TestCase):
             return fixture(url)
         b=c.collect(TODAY,get)
         self.assertIn('grid',b); self.assertFalse(b['market_verified']); self.assertFalse(b['gmail_authorized'])
+
+    @staticmethod
+    def section(interval, name='Current oranges', amount='2.99'):
+        return (f'<h2>Top 20 Food Basics Specials ({interval})</h2>'
+                f'<h3>{name}</h3><p>3 lb</p><span>${amount} each</span>')
+
+    def test_each_section_owns_only_its_edition_rows_in_both_orders(self):
+        current = self.section('Nov 26 - Dec 2')
+        future = self.section('Dec 3 - Dec 9', 'Future apples')
+        for raw in (current+future, future+current):
+            with self.subTest(raw=raw):
+                rows = c.grid_candidates(raw.encode(), '2026-11-26', '2026-12-02')
+                self.assertEqual([row['name'] for row in rows], ['Current oranges'])
+
+    def test_supported_heading_formats_and_year_boundaries(self):
+        cases = [('November 26 - December 2', '2026-11-26', '2026-12-02'),
+                 ('NOV. 26 – DEC. 2', '2026-11-26', '2026-12-02'),
+                 ('Nov 26, 2026 — Dec 2, 2026', '2026-11-26', '2026-12-02'),
+                 ('Dec 3 - 9, 2026', '2026-12-03', '2026-12-09'),
+                 ('December 31 - January 6', '2026-12-31', '2027-01-06'),
+                 ('Dec 31, 2026 - Jan 6', '2026-12-31', '2027-01-06'),
+                 ('Dec 31 - Jan 6, 2027', '2026-12-31', '2027-01-06'),
+                 ('Dec 31, 2026 - Jan 6, 2027', '2026-12-31', '2027-01-06')]
+        for interval, first, last in cases:
+            with self.subTest(interval=interval):
+                rows = c.grid_candidates(self.section(interval).encode(), first, last)
+                self.assertEqual([row['name'] for row in rows], ['Current oranges'])
+
+    def test_explicit_other_year_never_borrows_current_year(self):
+        raw = self.section('Nov 26, 2025 - Dec 2, 2025').encode()
+        with self.assertRaisesRegex(c.CollectorError, 'grid_edition_mismatch'):
+            c.grid_candidates(raw, '2026-11-26', '2026-12-02')
+
+    def test_duplicate_target_sections_reuse_only_identical_rows(self):
+        current = self.section('Nov 26 - Dec 2')
+        rows = c.grid_candidates((current+current).encode(), '2026-11-26', '2026-12-02')
+        self.assertEqual(len(rows), 1)
+        for other in (self.section('November 26 - December 2', amount='3.99'),
+                      self.section('Nov 26 - Dec 2', name='Other regional oranges')):
+            with self.assertRaisesRegex(c.CollectorError, 'grid_conflicting_sections'):
+                c.grid_candidates((current+other).encode(), '2026-11-26', '2026-12-02')
+
+    def test_hidden_and_unrelated_sections_do_not_supply_rows_or_dates(self):
+        future = self.section('Dec 3 - Dec 9', 'Hidden future item')
+        current = self.section('Nov 26 - Dec 2')
+        for before in (f'<nav>{future}</nav>', f'<div hidden><span>{future}</span></div>',
+                       f'<div aria-hidden="true">{future}</div>',
+                       f'<div style="display: none">{future}</div>',
+                       f'<template>{future}</template>', f'<script>{future}</script>'):
+            raw = before+current+'<h2>Other retailer</h2><h3>Wrong item</h3><p>$1.99 each</p>'
+            with self.subTest(before=before):
+                self.assertEqual([r['name'] for r in c.grid_candidates(raw.encode(), '2026-11-26', '2026-12-02')],
+                                 ['Current oranges'])
+
+    def test_failure_codes_distinguish_missing_unparseable_and_ambiguous_dates(self):
+        cases = [(b'<h2>Other retailer</h2>', '2026-11-26', '2026-12-02', 'grid_heading_missing'),
+                 (self.section('November nonsense').encode(), '2026-11-26', '2026-12-02', 'grid_heading_unparseable'),
+                 (self.section('Dec 31 - 6').encode(), '2026-12-31', '2027-01-06', 'grid_heading_unparseable'),
+                 (self.section('Dec 31 - Jan 6').encode(), '2024-07-01', '2024-07-07', 'grid_edition_ambiguous')]
+        for raw, first, last, code in cases:
+            with self.subTest(code=code), self.assertRaisesRegex(c.CollectorError, code):
+                c.grid_candidates(raw, first, last)
+
+    def test_observation_contains_bounded_source_claims_without_raw_heading(self):
+        raw = self.section('Dec 3 - Dec 9').replace('Specials', 'Specials private@example.com').encode()
+        observations = []
+        with self.assertRaisesRegex(c.CollectorError, 'grid_edition_mismatch'):
+            c.grid_candidates(raw, '2026-11-26', '2026-12-02', observe=observations.append)
+        observed = observations[0]
+        self.assertEqual(observed['url'], c.GRID)
+        self.assertEqual(observed['sha256'], c.digest(raw))
+        self.assertEqual(observed['expected_edition'], {'starts_on':'2026-11-26', 'ends_on':'2026-12-02'})
+        self.assertEqual(observed['sections'][0]['edition'], {'starts_on':'2026-12-03', 'ends_on':'2026-12-09'})
+        self.assertNotIn('private@example.com', json.dumps(observed))
+        self.assertNotIn('heading', observed['sections'][0])
+
+    def test_cli_preserves_source_and_observation_when_candidates_fail(self):
+        source = c.acquire_archive(TODAY, fixture)
+        original_collect = c.collect
+        raw = self.section('Dec 3 - Dec 9').encode()
+        def get(url):
+            if url == c.FLIPP+'/flipp/flyers'+c.QUERY:
+                raise c.CollectorError('HTTP_404')
+            if url == c.GRID:
+                return raw
+            raise AssertionError(url)
+        def collect(today, evidence, candidate_source):
+            return original_collect(today, get=get, evidence=evidence, candidate_source=candidate_source)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch('sys.argv', ['external_collect.py', '--root', d]), \
+                mock.patch.object(c, 'acquire_archive', return_value=source), \
+                mock.patch.object(c, 'collect', side_effect=collect), contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(c.main(), 2)
+            events = [json.loads(line) for line in stdout.getvalue().splitlines()]
+            self.assertEqual([e['status'] for e in events], ['source_evidence_ready', 'blocked'])
+            saved = c.load_record(Path(events[0]['path']))
+            self.assertEqual(saved['candidate_source_observation']['sha256'], c.digest(raw))
+            self.assertEqual(saved['archive'], source['archive'])
+            self.assertFalse(saved['gmail_authorized'])
+            self.assertFalse(list((Path(d)/'data/external-candidates').rglob('*.json')))
+
+    def test_production_default_uses_grid_and_legacy_requires_cli_opt_in(self):
+        original_collect=c.collect
+        for mode in (None, 'legacy-syndicated'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as d:
+                source=c.acquire_archive(TODAY,fixture)
+                calls=[]
+                def get(url):
+                    calls.append(url)
+                    if url==c.GRID:return self.GRID
+                    return fixture(url)
+                def collect(today,evidence,candidate_source):
+                    return original_collect(today,get=get,evidence=evidence,candidate_source=candidate_source)
+                argv=['external_collect.py','--root',d]
+                if mode:argv+=['--candidate-source',mode]
+                with mock.patch.dict(os.environ,{},clear=True),mock.patch('sys.argv',argv), \
+                        mock.patch.object(c,'acquire_archive',return_value=source), \
+                        mock.patch.object(c,'collect',side_effect=collect),contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    self.assertEqual(c.main(),0)
+                events=[json.loads(line) for line in stdout.getvalue().splitlines()]
+                candidate=c.load_record(Path(next(e['path'] for e in events if e['status']=='candidate_ready')))
+                if mode is None:
+                    self.assertEqual(calls,[c.GRID])
+                    self.assertIn('grid',candidate)
+                    self.assertNotIn('syndicated',candidate)
+                else:
+                    self.assertEqual(calls,[c.FLIPP+'/flipp/flyers'+c.QUERY,c.FLIPP+'/flipp/flyers/12'+c.QUERY])
+                    self.assertIn('syndicated',candidate)
+                for key in ('market_verified','coverage_complete','quality_authorized','publication_authorized','gmail_authorized'):
+                    self.assertIs(candidate[key],False)
+
+    def test_invalid_source_mode_fails_before_network(self):
+        get=mock.Mock(side_effect=AssertionError('no network expected'))
+        with self.assertRaisesRegex(c.CollectorError,'unsupported_candidate_source'):
+            c.collect(TODAY,get=get,candidate_source='unknown')
+        get.assert_not_called()
 
 class HandoffTests(unittest.TestCase):
     def test_volatile_html_hashes_do_not_create_duplicates(self):
