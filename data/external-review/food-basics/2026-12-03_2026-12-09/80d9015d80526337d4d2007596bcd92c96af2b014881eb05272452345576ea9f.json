@@ -1,0 +1,27 @@
+{
+  "candidate_path": "data/external-candidates/food-basics/2026-12-03_2026-12-09/c0f9f8df6cedb402614145985a30d5baa896c7bd04fc104843946f0cbccfefe4.json",
+  "candidate_price_changes": [],
+  "candidate_rows": 19,
+  "candidate_sha256": "c0f9f8df6cedb402614145985a30d5baa896c7bd04fc104843946f0cbccfefe4",
+  "comparable_rows": 5,
+  "comparison_status": "candidate_comparison_only",
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-09",
+    "starts_on": "2026-12-03"
+  },
+  "format": "external-review-packet-v1",
+  "gmail_authorized": false,
+  "market_verified": false,
+  "matched_rows": 0,
+  "prior_candidate_conflicts": [],
+  "prior_candidate_path": null,
+  "prior_candidate_paths": [
+    "data/external-candidates/food-basics/2026-11-26_2026-12-02/4c31fc043e7de44c030aa7942ee4f37413d4b693ff2152d3fae6219ecda02937.json",
+    "data/external-candidates/food-basics/2026-11-26_2026-12-02/6fd2296f7f5d152b249ca3f743ad416a29edad263948c79880ff6f7286ffd3b9.json",
+    "data/external-candidates/food-basics/2026-11-26_2026-12-02/bed5a934470826aaf7a4dd708b15b3fa8b9b2656122ea10ca19f33e8663733f2.json"
+  ],
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "retailer_id": "food-basics"
+}

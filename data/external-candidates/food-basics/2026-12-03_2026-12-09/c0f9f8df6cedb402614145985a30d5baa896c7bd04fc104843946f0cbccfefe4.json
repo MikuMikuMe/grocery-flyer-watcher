@@ -1,0 +1,179 @@
+{
+  "archive": {
+    "page_one_sha256": "937a91c898a5501819bc03cb13d529ab3528de1bbea7d27d3eac41a9599baa4a",
+    "page_one_url": "https://flyers.smartcanucks.ca/uploads/pages/307058/food-basics-flyer-december-3-to-91-21.jpg",
+    "sha256": "831d215dacf2defa0c9240e17a5a33e2da9b2b875f34762f3e8bf62adc563fe1",
+    "url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-december-3-to-91"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-09",
+    "starts_on": "2026-12-03"
+  },
+  "format": "external-candidate-batch-v1",
+  "gmail_authorized": false,
+  "grid": {
+    "scope": "featured_only_region_unverified",
+    "sha256": "ee11ce200535038024975b7fc72c853e0998ca038864235e2d4443e494cb9370",
+    "url": "https://www.weeklyflyer.com/food-basics"
+  },
+  "market_lookup": "Kingston, Ontario, Canada",
+  "market_verified": false,
+  "offers": [
+    {
+      "description": "PRODUCT OF MEXICO NO. 1 GRADE 150 - 170 G",
+      "name": "BLACKBERRIES",
+      "price_field_cad": "1.77",
+      "price_text": "$1.77 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "TANT QU'IL Y EN AURA",
+      "name": "6\" ORGANIC BASIL",
+      "price_field_cad": "5.99",
+      "price_text": "$5.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MEXICO, 5 PACK PRODUCT OF CANADA, NO. 1 GRADE 3 LB",
+      "name": "AVOCADOS OR RED ONIONS",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "AVOCADOS PRODUCT OF MEXICO, 5 PACK RED ONIONS PRODUCT OF CANADA, NO. 1 GRADE 3 LB",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MOROCCO OR SOUTH AFRICA",
+      "name": "CLEMENTINES",
+      "price_field_cad": "2.99",
+      "price_text": "$2.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF BRAZIL",
+      "name": "RED MANGOES",
+      "price_field_cad": "1.49",
+      "price_text": "$1.49 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "GALA, McINTOSH, RED DELICIOUS, CORTLAND OR AMBROSIA APPLES PRODUCT OF ONTARIO CANADA FANCY GRADE 3 LB LEMONS PRODUCT OF U.S.A. OR SOUTH AFRICA 2 LB",
+      "price_field_cad": "4.99",
+      "price_text": "$4.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF ONTARIO, CANADA NO. 1 GRADE 454 G",
+      "name": "SWEET NANTES CARROTS",
+      "price_field_cad": "2.99",
+      "price_text": "$2.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF CANADA, NO. 1 GRADE 454 G",
+      "name": "THE LPC POTATOES",
+      "price_field_cad": "3.49",
+      "price_text": "$3.49 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF PERU OR U.S.A., NO. 1 GRADE 8.80/KG",
+      "name": "GREEN OR RED SEEDLESS GRAPES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "BLUEBERRIES PRODUCT OF PERU, NO. 1 GRADE 170 G RASPBERRIES PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF ONTARIO, CANADA NO. 1 GRADE",
+      "name": "SEEDLESS CUCUMBERS",
+      "price_field_cad": "1.49",
+      "price_text": "$1.49 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "540 - 796 ML SELECTED VARIETIES",
+      "name": "SELECTION OR LIFE SMART TOMATOES",
+      "price_field_cad": "1.97",
+      "price_text": "$1.97 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MEXICO",
+      "name": "BROCCOLI CROWNS",
+      "price_field_cad": "1.44",
+      "price_text": "$1.44 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "RUSSET POTATOES PRODUCT OF PEI, CANADA NO. 1 GRADE 5 LB BEETS PRODUCT OF ONTARIO, 5 LB",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF CANADA 340 G",
+      "name": "LOCAL CRANBERRIES PRODUCT OF CANADA",
+      "price_field_cad": "2.99",
+      "price_text": "$2.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF PERU, NO. 1 GRADE 170 G PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G",
+      "name": "BLUEBERRIES OR RASPBERRIES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF ONTARIO CANADA FANCY GRADE 3 LB PRODUCT OF U.S.A. OR SOUTH AFRICA 2 LB",
+      "name": "GALA, McINTOSH, RED DELICIOUS, CORTLAND OR AMBROSIA APPLES OR LEMONS",
+      "price_field_cad": "4.99",
+      "price_text": "$4.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "454 G SELECTED VARIETIES",
+      "name": "SELECTION CORN STARCH",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    }
+  ],
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "retailer_id": "food-basics"
+}
