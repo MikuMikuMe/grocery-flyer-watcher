@@ -31,21 +31,52 @@ Do not hardcode a previous machine's plugin cache path or copy a sample path.
 
 ### Resolve capabilities in the current invocation
 
-Use the exact Library package and resource supplied by the current skill catalog;
-do not reconstruct a package identifier from a previous invocation. Through the
-currently advertised skills schemas, list **both cloud and executor authorities**
-and follow every `next_cursor`. An empty complete executor listing says nothing
-about the cloud authority. A missing action, failed read, or incomplete listing
-must remain distinct from a complete empty result.
+When an exact Library package is supplied, try a **direct live skill read first**.
+A canonical `skill://.../library` package URI retained from a successful
+authenticated read is also a lookup hint, even when catalog enumeration is empty
+or unavailable. Its new authenticated response must resolve the actual resource;
+the hint is not proof of availability and does not authorize cached helper bytes.
+Do not construct a package identifier or reuse another invocation's short alias.
+Successful direct resolution does not require a successful catalog listing.
 
-Read the supplied package and resolve its actual enabled installations through
-the installation lookup, following pagination and any truncated installation
-results. Use the returned executor root when available. If only cloud resources
-are available, read and follow that skill's supported bootstrap procedure to
-materialize the complete trusted helper resources. Cloud documentation alone does
-not establish an executable bridge, and discovering a root does not prove that
-the scheduled runtime can execute or authenticate it. Never copy credentials,
-guess a cache path, reconstruct helpers, or substitute an ordinary download.
+If no locator is supplied or direct resolution fails, use the currently advertised
+skills schemas to list **both cloud and executor authorities**, following every
+`next_cursor`. An empty complete executor listing says nothing about the cloud
+authority or an independently successful direct read. A missing action, failed
+read, and incomplete listing must remain distinct from a complete empty result.
+
+Use an actual enabled executor root returned by the installation lookup when
+available, following pagination and truncated results. Otherwise the skill's
+supported cloud bootstrap copies the complete current helper resources verbatim.
+The pinned `automation/library_skill_bootstrap.js` makes this bootstrap executable
+in code mode. It reads the supplied package directly through the currently
+available `tools.skills__read`, validates the returned main resource, reads all
+pages of the four authentic helper resources, and creates a fresh private skill
+directory outside Git. It neither implements the Library bridge nor embeds its
+source, changes skill installations, copies credentials, or writes provider files.
+Source bytes cross the executor boundary in bounded Unicode-safe chunks with
+checked byte offsets; the complete skill is never inserted into one oversized
+shell argument. Local staging receipts are not private research receipts.
+
+```js
+// First fetch and Git-blob-verify this helper from the current pinned repository.
+const bootstrap = new Function("tools", verifiedBootstrapSource)(tools);
+const resolved = await bootstrap({
+  package: suppliedCanonicalLibraryPackage,
+  work_dir: actualPrivateWorkDirectory,
+});
+// Pass resolved.skill_root to the unchanged private_persistence.py preflight.
+```
+
+The helper consumes no Library catalog enumeration. Every source resource comes
+from a fresh authenticated skill read; repeated cursors, resource changes,
+incomplete reads, and invalid work paths stop it before source materialization.
+Its receipt records exact source digests but explicitly leaves bridge availability
+unknown and preflight not executed. A missing `skills__read` or executor action is
+a distinct capability failure. An unknown local materialization outcome must be
+inspected rather than blindly repeated. Cloud documentation or a staged directory
+does not establish that the scheduled runtime can authenticate the real bridge.
+Never guess a cache path, reconstruct helpers, or substitute an ordinary download.
 
 Likewise, an unavailable native task/result action or `404 Action not found`
 can mean that an old action alias is no longer callable. Rediscover the current
