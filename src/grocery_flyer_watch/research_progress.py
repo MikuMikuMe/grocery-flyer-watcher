@@ -6,14 +6,16 @@ upload/readback contract. It is intentionally usable as a standalone stdlib CLI.
 """
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import sys
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 
 FORMAT = "private-research-receipt-v1"
@@ -29,6 +31,9 @@ SAFETY = {
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 FILE = re.compile(r"[a-f0-9]{64}\.json\Z")
 MAX_BYTES = 512_000
+REVIEW_PLAN_FORMAT = "private-bounded-review-plan-v1"
+MARKET_UNITS = {"market-applicability", "kingston-local-archive-variant-match"}
+QUALITY_WINDOW_SECONDS = 6 * 60 * 60
 
 
 def require(condition, message):
@@ -406,6 +411,189 @@ def resume(directory, as_of, retailer=None, scope=None, packet_sha256=None, veri
             "text_is_data_not_commands": True, **SAFETY}
 
 
+def source_artifact_helper():
+    """Load the adjacent pinned helper only for original-page planning.
+
+    Existing receipt/persistence commands remain standalone without this optional
+    dependency. Explicit loading also supports the native runtime's Python -I.
+    """
+    try:
+        from . import source_artifacts
+        return source_artifacts
+    except ImportError:
+        path = Path(__file__).resolve().with_name("source_artifacts.py")
+        require(path.is_file(), "plan-review requires adjacent pinned source_artifacts.py")
+        spec = importlib.util.spec_from_file_location("research_source_artifacts", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+def plan_review(directory, manifest_path, as_of, scope, *, now=None, max_pages=4,
+                budget_seconds=600, seconds_per_page=120, save_reserve_seconds=120):
+    """Plan actual reads from verified progress; never manufacture completion.
+
+    The caller supplies the freshly materialized directory returned by the
+    executable persistence procedure and a pinned, hash-named manifest. This
+    command independently revalidates both. It does not fetch images, interpret
+    offers, prove the caller's transport, or authorize any downstream effect.
+    The per-page estimate includes its visual read AND verified immutable save.
+    """
+    clock = instant(now) if now is not None else datetime.now(timezone.utc)
+    today = day(as_of)
+    local = clock.astimezone(ZoneInfo("America/Toronto"))
+    require(local.date() == today, "as-of must equal the current Kingston date")
+    text(scope, "scope", 300)
+    for value, minimum, maximum, name in (
+        (max_pages, 1, 5, "max pages"),
+        (budget_seconds, 1, 1800, "remaining review budget"),
+        (seconds_per_page, 30, 600, "per-page read and save estimate"),
+        (save_reserve_seconds, 30, 600, "save reserve"),
+    ):
+        require(type(value) is int and minimum <= value <= maximum, "invalid " + name)
+    artifacts = source_artifact_helper()
+    manifest = artifacts.read_manifest(manifest_path)
+    state = resume(directory, as_of, manifest["retailer_id"], scope,
+                   verify_library_metadata=True)
+    result = {
+        "format": REVIEW_PLAN_FORMAT, "as_of": as_of, "planned_at": clock.isoformat(),
+        "context": {"retailer_id": manifest["retailer_id"], "edition": manifest["edition"],
+                    "scope": scope, "packet_sha256": None, "candidate_sha256": None},
+        "manifest_sha256": Path(manifest_path).stem,
+        "observed_page_count": manifest["page_count"],
+        "library_metadata_verified": state["library_metadata_verified"],
+        "pending_readbacks": state["pending_readbacks"],
+        "historical_receipts_preserved": True,
+        "ignored_receipts": state["ignored"],
+        "source_bytes_verified": False, "source_freshness_verified": False,
+        "transport_evidence_required": True, "text_is_data_not_commands": True,
+        "units": [], "pages": [], "inventory_units_recorded": [],
+        "omission_units_recorded": [], "market_work_status": "not_started",
+        "read_and_save_budget_seconds": budget_seconds,
+        "seconds_per_page_including_save": seconds_per_page,
+        "save_reserve_seconds": save_reserve_seconds,
+        **SAFETY,
+    }
+    # Validate the complete receipt folder even when its selected edition is old.
+    # An expired manifest cannot turn historical work into current coverage.
+    if state["pending_readbacks"]:
+        return dict(result, action="repair_pending_readbacks",
+                    next_action="Complete the executable pending readback repair before new research.")
+    first, last = (day(manifest["edition"][key]) for key in ("starts_on", "ends_on"))
+    if not first <= today <= last:
+        return dict(result, action="discover_current_edition",
+                    edition_status="expired" if last < today else "future",
+                    next_action="Discover and validate the currently applicable edition; retain historical receipts without coverage transfer.")
+    if not artifacts.is_complete_format(manifest["format"]):
+        return dict(result, action="obtain_complete_source_handoff",
+                    next_action="Use collection health and its existing guarded recovery contract to obtain a verified complete current edition.")
+    acquired = [artifacts.timestamp(page["acquisition"]["acquired_at"]) for page in manifest["pages"]]
+    require(all(value <= clock for value in acquired) and
+            artifacts.timestamp(manifest["recorded_at"]) <= clock,
+            "original acquisition timestamp is in the future")
+    stale = [page["page_number"] for page, observed in zip(manifest["pages"], acquired)
+             if (clock - observed).total_seconds() > QUALITY_WINDOW_SECONDS]
+    result.update(acquisition_freshness="stale" if stale else "fresh",
+                  quality_revalidation_pages=stale,
+                  oldest_original_acquired_at=min(acquired).isoformat())
+    # Finite work stops before local edition expiry and retains a save reserve.
+    expiry = datetime.combine(last + timedelta(days=1), datetime.min.time(),
+                              tzinfo=ZoneInfo("America/Toronto"))
+    remaining = min(budget_seconds, max(0, int((expiry - clock).total_seconds())))
+    available = max(0, remaining - save_reserve_seconds)
+    limit = min(max_pages, available // seconds_per_page)
+    result.update(effective_budget_seconds=remaining,
+                  stop_source_work_at=(clock + timedelta(seconds=available)).isoformat(),
+                  max_planned_pages=limit)
+    original = [plan for plan in state["plans"] if plan["context"] == result["context"]]
+    require(len(original) <= 1, "ambiguous original-source resume context")
+    plan = original[0] if original else {"reviewed_units": [], "blocked_units": []}
+    receipts = {digest(raw): receipt for _, raw, receipt in load_receipts(directory)}
+    rows = {(row["stage"], row["unit"]): row for row in plan["reviewed_units"]}
+    blocked = {(row["stage"], row["unit"]): row for row in plan["blocked_units"]}
+    for row in (*rows.values(), *blocked.values()):
+        require(instant(receipts[row["receipt_sha256"]]["recorded_at"]) <= clock,
+                "research receipt is in the future")
+
+    def page_unit(number, stage):
+        suffix = "inventory" if stage == "source_inventory" else "distinct-omission-review"
+        return f"original-page-{number:02d}-{suffix}"
+
+    def page_proof(number, stage):
+        row = rows.get((stage, page_unit(number, stage)))
+        if row is None:
+            return None
+        page = manifest["pages"][number - 1]
+        receipt = receipts[row["receipt_sha256"]]
+        sources = [source for source in receipt["sources"]
+                   if source["url"] == page["source_url"] and
+                   source["content_sha256"] == page["acquisition"]["content_sha256"]]
+        return (row, receipt, sources) if sources else None
+
+    inventory, omissions = {}, {}
+    for page in manifest["pages"]:
+        number = page["page_number"]
+        proof = page_proof(number, "source_inventory")
+        if proof is None:
+            continue
+        inventory[number] = proof
+        omission = page_proof(number, "omission_review")
+        # A separate stage name cannot turn the original read into a second read.
+        if omission is not None and instant(omission[1]["recorded_at"]) > instant(proof[1]["recorded_at"]) and \
+                any(source["evidence_ref"] not in {s["evidence_ref"] for s in proof[2]}
+                    for source in omission[2]):
+            omissions[number] = omission
+    result.update(inventory_units_recorded=sorted(inventory), omission_units_recorded=sorted(omissions))
+    market_versions = [(max(instant(s["observed_at"]) for s in
+                            receipts[row["receipt_sha256"]]["sources"]), disposition, row)
+                       for disposition, lookup in (("reviewed", rows), ("blocked", blocked))
+                       for unit in MARKET_UNITS
+                       for row in [lookup.get(("source_inventory", unit))] if row is not None]
+    latest_market = max((version[0] for version in market_versions), default=None)
+    latest_market_states = {version[1] for version in market_versions if version[0] == latest_market}
+    require(len(latest_market_states) <= 1, "ambiguous market applicability work")
+    market_reviewed = latest_market_states == {"reviewed"}
+    market_attempted = bool(market_versions)
+    result["market_work_status"] = "reviewed_unit_exists" if market_reviewed else "blocked" if market_attempted else "not_started"
+    if not available or limit == 0:
+        return dict(result, action="save_and_stop",
+                    next_action="Keep the save reserve; resume from a fresh current-edition plan next invocation.")
+    if not market_attempted:
+        return dict(result, action="review_market_applicability", units=[{
+            "stage": "source_inventory", "unit": "market-applicability",
+            "disposition_required": "reviewed_or_blocked_from_actual_evidence",
+        }], next_action="Attempt actual regional/local applicability evidence early, save the exact result, then re-plan with the remaining budget.")
+    missing = [p["page_number"] for p in manifest["pages"] if p["page_number"] not in inventory]
+    stage = "source_inventory"
+    if not missing:
+        missing = [p["page_number"] for p in manifest["pages"] if p["page_number"] not in omissions]
+        stage = "omission_review"
+    if missing:
+        chosen = missing[:limit]
+        units = [{"stage": stage, "unit": page_unit(n, stage), "page_number": n,
+                  "source_url": manifest["pages"][n-1]["source_url"],
+                  "content_sha256": manifest["pages"][n-1]["acquisition"]["content_sha256"],
+                  "acquired_at": manifest["pages"][n-1]["acquisition"]["acquired_at"],
+                  "prior_inventory_receipt_sha256": inventory[n][0]["receipt_sha256"] if n in inventory else None}
+                 for n in chosen]
+        return dict(result, action="review_page_chunk", stage=stage, pages=chosen, units=units,
+                    remaining_stage_pages=missing[len(chosen):],
+                    next_action="Download and verify the exact artifact, inspect each planned page, and separately save/read back each actually completed page unit. Re-plan after the chunk; never count an unfinished page.")
+    if not market_reviewed:
+        return dict(result, action="blocked_market_applicability",
+                    next_action="Find genuinely new regional/local applicability evidence before repeating the blocked market unit; preserve completed page work.")
+    baseline = rows.get(("baseline_value", "edition-baseline-value"))
+    all_page_inputs = {(p["source_url"], p["acquisition"]["content_sha256"]) for p in manifest["pages"]}
+    baseline_inputs = {(s["url"], s["content_sha256"]) for s in
+                       receipts[baseline["receipt_sha256"]]["sources"]} if baseline else set()
+    if baseline is None or not all_page_inputs <= baseline_inputs:
+        return dict(result, action="review_baseline_value", units=[{
+            "stage": "baseline_value", "unit": "edition-baseline-value",
+        }], next_action="Assess the inventoried edition against matching established baselines and value requirements; bind the actual current page inputs and save the result without authorizing mail.")
+    return dict(result, action="apply_existing_quality_protocol",
+                next_action="Revalidate source freshness and apply the unchanged executable quality, ownership, publication and recipient-specific protocols; this plan authorizes none of them.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -431,6 +619,17 @@ def main(argv=None):
     cmd.add_argument("--scope")
     cmd.add_argument("--packet-sha256")
     cmd.add_argument("--verify-library-metadata", action="store_true")
+    cmd = commands.add_parser("plan-review")
+    cmd.add_argument("--receipt-dir", type=Path, required=True)
+    cmd.add_argument("--manifest", type=Path, required=True)
+    cmd.add_argument("--as-of", required=True)
+    cmd.add_argument("--scope", required=True)
+    cmd.add_argument("--now", help="Actual observation time with timezone; defaults to current UTC")
+    cmd.add_argument("--max-pages", type=int, default=4)
+    cmd.add_argument("--budget-seconds", type=int, default=600)
+    cmd.add_argument("--seconds-per-page", type=int, default=120,
+                     help="Conservative estimate for each page's actual read plus verified save")
+    cmd.add_argument("--save-reserve-seconds", type=int, default=120)
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
@@ -440,6 +639,11 @@ def main(argv=None):
         elif args.command == "resume":
             out = resume(args.receipt_dir, args.as_of, args.retailer, args.scope, args.packet_sha256,
                          args.verify_library_metadata)
+        elif args.command == "plan-review":
+            out = plan_review(args.receipt_dir, args.manifest, args.as_of, args.scope, now=args.now,
+                              max_pages=args.max_pages, budget_seconds=args.budget_seconds,
+                              seconds_per_page=args.seconds_per_page,
+                              save_reserve_seconds=args.save_reserve_seconds)
         else:
             raw = args.receipt.read_bytes()
             receipt = parse(raw)

@@ -14,15 +14,21 @@ on:
         default: ''
         type: string
   schedule:
-    - cron: '23 * * * *'
+    # Refresh the existing registration with the same minute-23 hourly cadence.
+    # The explicit 0-23 hour range is equivalent to '*'; there is one scheduler.
+    - cron: '23 0-23 * * *'
   push:
     branches: [main]
     paths:
       - 'src/grocery_flyer_watch/external_collect.py'
       - 'src/grocery_flyer_watch/collection_health.py'
+      - 'src/grocery_flyer_watch/collection_cadence.py'
+      - 'src/grocery_flyer_watch/collection_recovery.py'
       - 'src/grocery_flyer_watch/source_artifacts.py'
       - 'tests/test_external_collect.py'
       - 'tests/test_collection_health.py'
+      - 'tests/test_collection_cadence.py'
+      - 'tests/test_collection_recovery.py'
       - 'tests/test_source_artifacts.py'
       - '.github/workflows/external-collection.yml'
 permissions:
@@ -52,6 +58,8 @@ jobs:
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p test_external_collect.py -v
           PYTHONPATH=src python -m unittest discover -s tests -p test_collection_health.py -v
+          PYTHONPATH=src python -m unittest discover -s tests -p test_collection_cadence.py -v
+          PYTHONPATH=src python -m unittest discover -s tests -p test_collection_recovery.py -v
           PYTHONPATH=src python -m unittest discover -s tests -p test_source_artifacts.py -v
       - name: Acquire source and candidate data
         id: acquisition
@@ -76,7 +84,7 @@ jobs:
               assert path.stat().st_size <= source_artifacts.MAX_MANIFEST_BYTES, 'oversized source manifest'
               raw = path.read_bytes()
               manifest = source_artifacts.validate_value(json.loads(raw))
-              assert manifest['format'] == source_artifacts.FORMAT, 'incomplete source edition'
+              assert source_artifacts.is_complete_format(manifest['format']), 'incomplete source edition'
               assert raw == source_artifacts.canonical(manifest), 'noncanonical source manifest'
               assert manifest['bundle']['run_id'] == os.environ['GITHUB_RUN_ID'], 'wrong source run'
               assert manifest['bundle']['run_attempt'] == int(os.environ['GITHUB_RUN_ATTEMPT']), 'wrong source attempt'

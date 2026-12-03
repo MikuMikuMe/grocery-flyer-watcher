@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 
 FORMAT = "external-collection-health-v1"
@@ -32,6 +33,15 @@ RECORDS = {
 }
 OUTCOMES = {"success_changed", "success_no_change", "failed"}
 EVENTS = {"schedule", "workflow_dispatch", "push", "pull_request"}
+# These failures are about interpreting candidate content, not obtaining the
+# independently verified original edition. A repeated full image fetch cannot
+# repair them while that edition is still current and fresh.
+CANDIDATE_CONTENT_FAILURES = {
+    "grid_edition_mismatch", "grid_heading_missing", "grid_heading_unparseable",
+    "grid_edition_ambiguous", "grid_conflicting_sections",
+    "grid_empty_or_unexpected_count", "grid_excessive_sections",
+    "grid_excessive_rows", "grid_markup_depth_exceeded",
+}
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 SHA1 = re.compile(r"[a-f0-9]{40}\Z")
 PATH = re.compile(
@@ -93,6 +103,49 @@ def safe_code(value, fallback):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", value) else fallback
 
 
+def source_artifacts_module():
+    """Load the current adjacent verifier in both package and pinned -I mode."""
+    try:
+        from . import source_artifacts
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            "grocery_source_artifacts", Path(__file__).resolve().with_name("source_artifacts.py"))
+        source_artifacts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(source_artifacts)
+    return source_artifacts
+
+
+def candidate_source_observation(value, scope, acquisition_interval=None):
+    """Validate bounded public source claims; raw headings or diagnostics are forbidden."""
+    keys = {"source_id", "url", "sha256", "observed_at", "expected_edition", "sections"}
+    if not isinstance(value, dict) or set(value) != keys or \
+            value["source_id"] != "weeklyflyer_featured_grid" or \
+            value["url"] != "https://www.weeklyflyer.com/food-basics" or \
+            not isinstance(value["sha256"], str) or not SHA256.fullmatch(value["sha256"]):
+        raise HealthError("invalid_candidate_source_observation")
+    if edition(value["expected_edition"]) != scope:
+        raise HealthError("candidate_observation_edition_mismatch")
+    observed = timestamp(value["observed_at"])
+    if acquisition_interval is not None and not acquisition_interval[0] <= observed <= acquisition_interval[1]:
+        raise HealthError("candidate_observation_time_mismatch")
+    sections = value["sections"]
+    if not isinstance(sections, list) or len(sections) > 16:
+        raise HealthError("invalid_candidate_source_sections")
+    for section in sections:
+        if not isinstance(section, dict) or set(section) != {"heading_sha256", "edition", "date_status"} or \
+                not isinstance(section["heading_sha256"], str) or \
+                not SHA256.fullmatch(section["heading_sha256"]) or \
+                section["date_status"] not in {"parsed", "unparseable", "ambiguous"}:
+            raise HealthError("invalid_candidate_source_sections")
+        if section["date_status"] == "parsed":
+            scope_claim = edition(section["edition"])
+            if (date.fromisoformat(scope_claim["ends_on"]) - date.fromisoformat(scope_claim["starts_on"])).days > 8:
+                raise HealthError("invalid_candidate_source_sections")
+        elif section["edition"] is not None:
+            raise HealthError("invalid_candidate_source_sections")
+    return value
+
+
 def relative_record(root, value):
     if not isinstance(value, str):
         raise HealthError("invalid_record_path")
@@ -139,6 +192,8 @@ def verified_record(root, event, status, *, require_complete=False, run_identity
                                                for key in ("url", "page_one_url", "page_one_sha256")) or \
                 not SHA256.fullmatch(archive["page_one_sha256"]):
             raise HealthError("invalid_source_fingerprint")
+    if status == "source_evidence_ready" and "candidate_source_observation" in record:
+        candidate_source_observation(record["candidate_source_observation"], scope, acquisition_interval)
     if status == "source_evidence_ready" and "original_pages" in record:
         handoff = record["original_pages"]
         if not isinstance(handoff, dict) or set(handoff) != {"manifest_path", "manifest_sha256"} or \
@@ -151,23 +206,15 @@ def verified_record(root, event, status, *, require_complete=False, run_identity
         if handoff["manifest_path"] != expected:
             raise HealthError("source_handoff_identity_mismatch")
         try:
-            try:
-                from . import source_artifacts
-            except ImportError:  # Pinned standalone helpers in the native executor.
-                # Explicit adjacent loading also works with Python -I, whose
-                # isolated mode intentionally excludes the script directory.
-                spec = importlib.util.spec_from_file_location(
-                    "grocery_source_artifacts", Path(__file__).resolve().with_name("source_artifacts.py"))
-                source_artifacts = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(source_artifacts)
+            source_artifacts = source_artifacts_module()
             manifest = source_artifacts.validate_manifest(root, root / expected)
         except (ValueError, OSError) as exc:
             raise HealthError("invalid_source_handoff") from exc
         if manifest.get("edition") != scope:
             raise HealthError("source_handoff_edition_mismatch")
-        if require_complete and manifest["format"] != source_artifacts.FORMAT:
+        if require_complete and not source_artifacts.is_complete_format(manifest["format"]):
             raise HealthError("incomplete_source_handoff")
-        if manifest["format"] == source_artifacts.FORMAT:
+        if source_artifacts.is_complete_format(manifest["format"]):
             # A new successful heartbeat must not replay another run's complete
             # artifact or re-date old original bytes. Legacy history stays valid.
             if run_identity is not None and (manifest["bundle"]["run_id"], manifest["bundle"]["run_attempt"]) != run_identity:
@@ -381,6 +428,110 @@ def verify_success_references(root, receipt):
                                          timestamp(receipt["acquisition_finished_at"])))
 
 
+def verify_attempt_references(root, receipt):
+    """Also verify retained stage proofs from a failed attempt, without promoting it."""
+    events = []
+    missing = False
+    for field, status in (("source_evidence", "source_evidence_ready"),
+                          ("candidate", "candidate_ready"), ("review_packet", "review_packet_ready")):
+        ref = receipt[field]
+        if ref is None:
+            missing = True
+            continue
+        if missing:
+            raise HealthError("incomplete_stage_reference_chain")
+        event = {"status": status, "path": ref["path"], "new": ref["new"], "gmail_authorized": False}
+        if field == "candidate":
+            event["offers"] = ref["rows"]
+        events.append(event)
+    if receipt["outcome"] == "failed":
+        events.append({"status": "blocked", "code": receipt["failure_code"], "gmail_authorized": False})
+    inspect_output(root, "\n".join(json.dumps(value) for value in events),
+                   2 if receipt["outcome"] == "failed" else 0,
+                   run_identity=(receipt["run_id"], receipt["run_attempt"]),
+                   acquisition_interval=(timestamp(receipt["acquisition_started_at"]),
+                                         timestamp(receipt["acquisition_finished_at"])))
+
+
+def component_assessment(root, records, now, max_age_seconds):
+    """Report independent source retrieval; actual artifact download is still required.
+
+    Receipt and manifest metadata can establish which complete edition was
+    acquired by a particular invocation. They cannot prove that its remote ZIP
+    is currently downloadable, that anyone read its pages, or that local scope
+    and downstream quality have been verified.
+    """
+    complete = []
+    latest_source = None
+    latest_path, latest = records[-1] if records else (None, None)
+    for health_path, receipt in records:
+        ref = receipt["source_evidence"]
+        if ref is None:
+            continue
+        event = {"path": ref["path"], "new": ref["new"], "gmail_authorized": False}
+        _, source = verified_record(
+            root, event, "source_evidence_ready",
+            run_identity=(receipt["run_id"], receipt["run_attempt"]),
+            acquisition_interval=(timestamp(receipt["acquisition_started_at"]),
+                                  timestamp(receipt["acquisition_finished_at"])))
+        if receipt is latest:
+            latest_source = source
+        handoff = source.get("original_pages")
+        if handoff is None:
+            continue
+        artifacts = source_artifacts_module()
+        manifest = artifacts.validate_manifest(root, root / handoff["manifest_path"])
+        if not artifacts.is_complete_format(manifest["format"]):
+            continue  # Historical partial bundles remain readable, never complete.
+        acquired = min(timestamp(page["acquisition"]["acquired_at"]) for page in manifest["pages"])
+        complete.append((acquired, health_path, receipt, source, manifest))
+
+    original = {
+        "status": "missing", "freshness": "missing", "edition": None,
+        "edition_status": "unknown", "acquired_at": None, "age_seconds": None,
+        "page_count": None, "health_receipt_path": None, "source_evidence": None,
+        "manifest": None, "run_id": None, "run_attempt": None,
+        "artifact_verification": "independent_download_required",
+    }
+    if complete:
+        acquired, path, receipt, source, manifest = max(
+            complete, key=lambda row: (row[0], timestamp(row[2]["acquisition_finished_at"]), int(row[2]["run_id"])))
+        scope = receipt["edition"]
+        today = now.astimezone(ZoneInfo("America/Toronto")).date().isoformat()
+        current = "current" if scope["starts_on"] <= today <= scope["ends_on"] else \
+                  "expired" if today > scope["ends_on"] else "future"
+        age = max(0, int((now - acquired).total_seconds()))
+        original.update(status="complete", freshness="fresh" if age <= max_age_seconds else "stale",
+                        edition=scope, edition_status=current, acquired_at=iso(acquired), age_seconds=age,
+                        page_count=manifest["page_count"], health_receipt_path=path.relative_to(root).as_posix(),
+                        source_evidence=receipt["source_evidence"], manifest=source["original_pages"],
+                        run_id=receipt["run_id"], run_attempt=receipt["run_attempt"])
+
+    if latest is not None:
+        # A failed run can contain valid candidates or a valid packet before a
+        # later failure. Verify the entire retained reference chain first.
+        verify_attempt_references(root, latest)
+    candidate = {
+        "status": "available" if latest and latest["candidate"] is not None else
+                  "blocked" if latest and latest["source_evidence"] is not None else "not_reached",
+        "edition": latest["edition"] if latest else None,
+        "evidence": latest["candidate"] if latest else None,
+        "failure_code": latest["failure_code"] if latest and latest["candidate"] is None else None,
+        "source_observation": latest_source.get("candidate_source_observation") if latest_source else None,
+    }
+    packet = {
+        "status": "available" if latest and latest["review_packet"] is not None else "not_produced",
+        "edition": latest["edition"] if latest else None,
+        "evidence": latest["review_packet"] if latest else None,
+    }
+    candidate_only = bool(
+        latest and latest["outcome"] == "failed" and latest["failure_code"] in CANDIDATE_CONTENT_FAILURES and
+        latest["candidate"] is None and original["status"] == "complete" and
+        original["freshness"] == "fresh" and original["edition_status"] == "current" and
+        original["health_receipt_path"] == latest_path.relative_to(root).as_posix())
+    return {"original_source": original, "candidate_enrichment": candidate, "review_packet": packet}, candidate_only
+
+
 def persist_receipt(root, receipt):
     validate_receipt(receipt)
     for path, previous in health_records(root):
@@ -463,6 +614,7 @@ def assess(root, now, max_age_seconds=7200):
         verify_success_references(root, success[1])
     age = max(0, int((now - timestamp(success[1]["acquisition_finished_at"])).total_seconds())) if success else None
     freshness = "missing" if age is None else "stale" if age > max_age_seconds else "fresh"
+    components, candidate_only_failure = component_assessment(root, records, now, max_age_seconds)
     return {
         "format": "external-collection-health-assessment-v1", "retailer_id": PILOT,
         "checked_at": iso(now), "freshness": freshness, "max_age_seconds": max_age_seconds,
@@ -471,6 +623,7 @@ def assess(root, now, max_age_seconds=7200):
         "latest_failure_code": latest[1]["failure_code"] if latest else None,
         "latest_receipt_path": latest[0].relative_to(root).as_posix() if latest else None,
         "collection_healthy": freshness == "fresh" and latest is not None and latest[1]["outcome"] != "failed",
+        "components": components, "candidate_only_failure": candidate_only_failure,
         "repository_persistence": "not_verified_by_this_command",
         "reviewer_progress": "not_assessed", **dict.fromkeys(AUTHORITY, False),
     }

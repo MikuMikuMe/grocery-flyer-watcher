@@ -28,7 +28,11 @@ OPTIONAL_MODULES = frozenset({'src/grocery_flyer_watch/repository_delivery.py',
                               'src/grocery_flyer_watch/work_ticket.py',
                               'src/grocery_flyer_watch/research_progress.py',
                               'src/grocery_flyer_watch/external_collect.py',
-                              'src/grocery_flyer_watch/collection_health.py'})
+                              'src/grocery_flyer_watch/collection_health.py',
+                              'src/grocery_flyer_watch/collection_cadence.py',
+                              'src/grocery_flyer_watch/collection_recovery.py',
+                              'src/grocery_flyer_watch/source_artifacts.py',
+                              'src/grocery_flyer_watch/private_persistence.py'})
 
 MAX_CONNECTOR_BUNDLE_BYTES = 8 * 1024 * 1024
 

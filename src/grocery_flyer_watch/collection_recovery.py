@@ -36,7 +36,8 @@ INTENT_FORMAT = "private-collection-recovery-intent-v1"
 RESULT_FORMAT = "private-collection-recovery-result-v1"
 CANCEL_FORMAT = "private-collection-recovery-not-dispatched-v1"
 CANCEL_REASONS = {"collection_became_healthy", "collector_run_active", "recent_manual_attempt_cooldown",
-                  "acquisition_changed_after_intent", "intent_expired_before_dispatch"}
+                  "acquisition_changed_after_intent", "intent_expired_before_dispatch",
+                  "fresh_original_source_candidate_blocked"}
 
 
 class RecoveryError(ValueError):
@@ -351,6 +352,12 @@ def plan(root, now, runs_observation, attempts_directory, attempts_observation):
     elif recovery_key(assessment["last_successful_acquisition_at"]) in used_keys:
         output.update(action="blocked", reason="catch_up_already_attempted_for_acquisition",
                       requires_operator_attention=True)
+    elif assessment["candidate_only_failure"]:
+        # Original images have already been freshly retrieved for this exact
+        # current edition. Keep the candidate failure explicit; another full
+        # acquisition is not its remedy and grants no research/delivery authority.
+        output.update(action="none", reason="fresh_original_source_candidate_blocked",
+                      requires_operator_attention=True)
     else:
         key = recovery_key(assessment["last_successful_acquisition_at"])
         intent = validate_record({"format": INTENT_FORMAT, "repository": REPOSITORY,
@@ -400,6 +407,9 @@ provider credentials and cannot itself enforce who invokes the external tool.
         result.update(action="wait", reason="recent_manual_attempt_cooldown", dispatch=None)
     elif recovery_key(assessment["last_successful_acquisition_at"]) != intent["recovery_key"]:
         result.update(action="blocked", reason="acquisition_changed_after_intent", dispatch=None)
+    elif assessment["candidate_only_failure"]:
+        result.update(action="none", reason="fresh_original_source_candidate_blocked", dispatch=None,
+                      requires_operator_attention=True)
     else:
         result.update(action="dispatch_once", reason="fresh_first_dispatch_check",
                       dispatch=dispatch_request(intent["recovery_key"]), requires_operator_attention=False)

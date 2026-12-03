@@ -47,6 +47,44 @@ def zip_bundle(directory, path, mutate=None, extras=None):
 
 
 class InventoryAndAcquisitionTest(unittest.TestCase):
+    def test_replacement_cover_asset_is_logical_page_one_from_observed_order(self):
+        url = c.ARCHIVE+'/canada/food-basics-flyer-december-3-to-91'
+        # The live December 3 edition replaced its cover with asset 21. Actual
+        # /all DOM order is 21, 2, ... 20: twenty logical pages, never twenty-one.
+        urls = {n:c.ARCHIVE+'/uploads/pages/307058/food-basics-flyer-december-3-to-91-'+
+                str(21 if n == 1 else n)+'.jpg' for n in range(1,21)}
+        header = '<p>Thu, Dec 3, 2026 - Wed, Dec 9, 2026</p>'
+        landing = (header+f'<img src="{urls[1]}"><a href="{url}/all">All</a>').encode()
+        inventory = (header+''.join(f'<a href="{u}"><img src="{u}"></a>' for u in urls.values())).encode()
+        responses = {c.ARCHIVE+'/food-basics-canada': f'<a href="{url}">Flyer</a>'.encode(),
+                     url:landing, url+'/all':inventory, **{u:image(n) for n,u in urls.items()}}
+        calls=[]
+        def get(u):
+            calls.append(u)
+            return responses[u]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            evidence=c.acquire_archive(date(2026,12,3),get,artifact_root=root,
+                                       artifact_dir=root/'bundle',run_id='200',run_attempt=1)
+            manifest=a.validate_manifest(root,evidence['original_pages']['manifest_path'])
+            self.assertEqual(manifest['format'],a.FORMAT)
+            self.assertEqual(manifest['page_numbering'],'observed_inventory_order')
+            self.assertEqual(manifest['page_count'],20)
+            self.assertEqual({p['page_number']:p['source_url'] for p in manifest['pages']},urls)
+            self.assertEqual(sum(u in urls.values() for u in calls),20)
+            self.assertEqual(evidence['archive']['page_one_url'],urls[1])
+            bundle=zip_bundle(root/'bundle',root/'bundle.zip')
+            extracted=a.verify_bundle(manifest,bundle,root/'read',[1,20])
+            self.assertEqual([Path(p['path']).read_bytes() for p in extracted['pages']],[image(1),image(20)])
+
+    def test_observed_order_rejects_conflicting_attributes_duplicate_and_mixed_images(self):
+        cases=[f'<img src="{URLS[1]}" data-src="{URLS[2]}">',
+               f'<img src="{URLS[1]}"><img src="{URLS[1]}">',
+               f'<img src="{URLS[1]}"><img src="{URLS[2].replace("/123/","/456/")}">']
+        for raw in cases:
+            with self.subTest(raw=raw),self.assertRaises(a.ArtifactError):
+                a.ordered_inventory_urls(raw.encode(),URL)
+
     def test_observed_all_inventory_resolves_zero_based_last_link(self):
         raw = (HEADER + f'<img src="{URLS[1]}"><a href="{URL}/all">All</a>' +
                f'<a href="{URL}/single/18">Last</a>').encode()
@@ -214,7 +252,7 @@ class CompleteEditionTest(unittest.TestCase):
             root = Path(d)
             _, legacy = acquire(root, root/'legacy')
             partial = copy.deepcopy(legacy)
-            partial['format'] = a.FORMAT
+            partial['format'] = a.COMPLETE_V2_FORMAT
             with self.assertRaisesRegex(a.ArtifactError, 'incomplete_edition_bundle'):
                 a.validate_value(partial)
             _, full = acquire(root, root/'full', limit=None, run=101)
@@ -227,6 +265,41 @@ class CompleteEditionTest(unittest.TestCase):
                 page['acquisition']['byte_count'] = a.MAX_PAGE_BYTES
             with self.assertRaisesRegex(a.ArtifactError, 'byte_budget_exceeded'):
                 a.validate_value(oversized)
+
+    def test_v3_requires_actual_inventory_order_and_explicit_numbering(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            reversed_urls=dict(enumerate(reversed(list(URLS.values())),1))
+            with self.assertRaisesRegex(a.ArtifactError,'observed_inventory_order_mismatch'):
+                acquire(root,root/'wrong',urls=reversed_urls,limit=None)
+            self.assertFalse((root/'wrong').exists())
+            _,full=acquire(root,root/'full',limit=None)
+            for key,value in [('page_numbering','asset_suffix'),('page_numbering',None)]:
+                wrong=copy.deepcopy(full)
+                if value is None:del wrong[key]
+                else:wrong[key]=value
+                with self.assertRaises(a.ArtifactError):a.validate_value(wrong)
+            duplicate=copy.deepcopy(full)
+            duplicate['pages'][1]['source_url']=duplicate['pages'][0]['source_url']
+            with self.assertRaisesRegex(a.ArtifactError,'mixed_original_page_family'):
+                a.validate_value(duplicate)
+
+    def test_existing_v2_is_complete_and_keeps_strict_asset_numbering(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            _,full=acquire(root,root/'full',limit=None)
+            old=copy.deepcopy(full)
+            old['format']=a.COMPLETE_V2_FORMAT
+            del old['page_numbering']
+            self.assertTrue(a.is_complete_format(old['format']))
+            self.assertTrue(a.is_complete_format(full['format']))
+            self.assertFalse(a.is_complete_format(a.LEGACY_FORMAT))
+            self.assertEqual(a.validate_value(old),old)
+            raw=a.canonical(old);path=root/(a.digest(raw)+'.json');path.write_bytes(raw)
+            self.assertEqual(a.read_manifest(path),old)
+            old['pages'][0]['source_url']=old['pages'][0]['source_url'].replace('-1.jpg','-21.jpg')
+            with self.assertRaisesRegex(a.ArtifactError,'mixed_original_page_family'):
+                a.validate_value(old)
 
     def test_existing_artifact_directory_is_not_mixed_with_another_run(self):
         with tempfile.TemporaryDirectory() as d:
