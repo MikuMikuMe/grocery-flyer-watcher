@@ -31,22 +31,26 @@ Do not hardcode a previous machine's plugin cache path or copy a sample path.
 
 ### Resolve capabilities in the current invocation
 
-When an exact Library package is supplied, try a **direct live skill read first**.
-A canonical `skill://.../library` package URI retained from a successful
-authenticated read is also a lookup hint, even when catalog enumeration is empty
-or unavailable. Its new authenticated response must resolve the actual resource;
-the hint is not proof of availability and does not authorize cached helper bytes.
-Do not construct a package identifier or reuse another invocation's short alias.
-Successful direct resolution does not require a successful catalog listing.
+**Installed Library skill.** Use the provider's enabled installation for the
+executor that will run Python. When the lookup supports an executor selector,
+use the actual provider-returned environment ID and follow pagination. Read
+`SKILL.md` at the returned `skill_root` on that executor. Pass `skill_root`
+directly to `private_persistence.py --library-skill-root` in the preflight
+example below. This path uses the installed trusted helpers directly and has
+no dependency on the cloud skill reader. A remembered machine path or an
+installation selected for a different executor cannot establish this binding.
 
-If no locator is supplied or direct resolution fails, use the currently advertised
-skills schemas to list **both cloud and executor authorities**, following every
-`next_cursor`. An empty complete executor listing says nothing about the cloud
-authority or an independently successful direct read. A missing action, failed
-read, and incomplete listing must remain distinct from a complete empty result.
+**Cloud Library skill.** On a reader accepting `package`, `resource` and
+`cursor`, perform a live read of a supplied canonical Library package. Use the
+current response to resolve the resource identity. If discovery is needed,
+inspect the authorities and pagination actually supported by that runtime.
+On a reader accepting only `uri`, use a Library URI returned by that reader's
+own catalog. A complete empty URI catalog supplies no readable Library URI.
+Reading a URI would still require a documented route to the complete trusted
+helper resources. Never substitute the package API's arguments, invent a
+resource URI, or reuse another invocation's short alias.
 
-Use an actual enabled executor root returned by the installation lookup when
-available, following pagination and truncated results. Otherwise the skill's
+For the package/resource reader with a connected `exec_command`, the skill's
 supported cloud bootstrap copies the complete current helper resources verbatim.
 The pinned `automation/library_skill_bootstrap.js` makes this bootstrap executable
 in code mode. It reads the supplied package directly through the currently
