@@ -23,23 +23,23 @@ task through that schema. This is not proof that the task was deleted. If retrie
 remains unavailable, preserve known checkpoint/uncertainty and report the exact
 blocked boundary; unavailable prior results are not empty history.
 
-Try a direct LIVE read of the supplied exact Library package first. A canonical
-package URI retained from an authenticated prior read is a lookup hint, not cached
-authority; use the new successful response as the actual resource identity. Do not
-reuse a prior short alias or guess the package. An empty skill catalog does not veto
-a successful direct read. If no locator exists or its live read fails, check both
-cloud and executor authorities through the currently callable listing schema,
-following all pagination. Distinguish unavailable actions and failed/incomplete
-reads from complete empty listings.
-Resolve a returned enabled executor installation, including paginated/truncated
-results, or use the supported cloud bootstrap. Fetch and Git-blob-verify current
-`automation/library_skill_bootstrap.js`; run its returned function with the exact
-supplied package and a private work directory as documented in RESEARCH_PROGRESS.md.
-It copies all pages of the four live trusted helper resources verbatim and returns
-`skill_root` for the unchanged executable preflight. It needs currently callable
-`skills__read` and executor actions; it cannot supply a missing runtime capability.
-Do not guess a cache path, reconstruct helpers, copy credentials, or substitute an
-ordinary URL download. Fetch and hash-verify the current
+Use the `$library` skill in the runtime executing this invocation. When
+the provider supplies an enabled Library `skill_root` for that same executor,
+read its `SKILL.md` on that executor and pass the root directly to the pinned
+Python preflight below. This installed path requires no cloud bootstrap.
+
+For a cloud installation, inspect the reader's actual schema. The pinned
+`automation/library_skill_bootstrap.js` supports `skills__read` with `package`,
+optional `resource` and `cursor`, plus a connected `exec_command`. On that
+interface, a supplied canonical package is a hint for a fresh authenticated
+read. Hash-verify the bootstrap before invoking it as documented in
+RESEARCH_PROGRESS.md. Follow pagination on the discovery interface actually
+provided. A reader accepting only `uri` requires a Library URI supplied by
+its own catalog. If that catalog is empty, report the missing resource. A
+successful URI read would still require a documented route to the trusted
+helpers and an executor able to run preflight. Record which prerequisite
+was observed. Never guess a cache path or a provider URI, reconstruct helpers,
+copy credentials, or substitute an ordinary URL download. Fetch and hash-verify the current
 `private_persistence.py` and its adjacent `research_progress.py` from the pinned repository.
 For recovery records also place pinned `collection_recovery.py`, `collection_health.py`
 and `source_artifacts.py` beside them. Include adjacent pinned `collection_cadence.py`
