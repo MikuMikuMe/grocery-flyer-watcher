@@ -2,7 +2,8 @@
 
 The caller supplies actual, fresh provider observations and privately persists an
 intent before dispatch. Local output is never evidence of provider persistence.
-An unmatched intent blocks retry even when GitHub currently lists no run.
+An unmatched intent blocks retry of its acquisition episode even when GitHub lists no run.
+A proven later scheduled acquisition can establish a distinct episode without resolving the old intent.
 """
 from __future__ import annotations
 
@@ -293,6 +294,38 @@ def matching_run(intent, run):
             health.timestamp(run["created_at"]) >= health.timestamp(intent["prepared_at"]) - timedelta(seconds=60))
 
 
+def later_scheduled_episode(root, now, assessment, runs, intent):
+    """Prove a new acquisition episode, never infer the old dispatch outcome."""
+    last = assessment["last_successful_acquisition_at"]
+    if last is None or health.timestamp(last) <= health.timestamp(intent["prepared_at"]):
+        return None
+    if recovery_key(last) == intent["recovery_key"]:
+        return None
+    # assess() has already independently validated the latest successful receipt
+    # and its immutable source/candidate/packet references. Rebind the exact
+    # acquisition to a real successful scheduled provider run, not just a clock.
+    matches = [receipt for _, receipt in health.health_records(root, now)
+               if receipt["acquisition_finished_at"] == last and receipt["outcome"] != "failed"]
+    if len(matches) != 1:
+        return None
+    receipt = matches[0]
+    if receipt["trigger"] != "schedule":
+        return None
+    acquired = health.timestamp(receipt["acquisition_started_at"])
+    if acquired <= health.timestamp(intent["prepared_at"]):
+        return None
+    matches = [run for run in runs if run["id"] == receipt["run_id"] and
+               run["event"] == "schedule" and run["head_branch"] == "main" and
+               run["status"] == "completed" and run["conclusion"] == "success" and
+               run["head_sha"] == receipt["source_commit"] and
+               health.timestamp(intent["prepared_at"]) < health.timestamp(run["created_at"]) <= acquired and
+               health.timestamp(last) <= health.timestamp(run["updated_at"])]
+    if len(matches) != 1:
+        return None
+    return {"run_id": receipt["run_id"], "run_attempt": receipt["run_attempt"],
+            "acquisition_finished_at": last, "acquisition_source_commit": receipt["source_commit"]}
+
+
 def plan(root, now, runs_observation, attempts_directory, attempts_observation):
     assessment = health.assess(Path(root).resolve(), now)
     runs = workflow_history(runs_observation, now)
@@ -309,6 +342,7 @@ def plan(root, now, runs_observation, attempts_directory, attempts_observation):
               **dict.fromkeys(health.AUTHORITY, False)}
     used_keys = set()
     unresolved = []
+    historical = []
     for sha, intent in intents.items():
         require(health.timestamp(intent["prepared_at"]) <= now + timedelta(seconds=60), "future_recovery_intent")
         saved = [result for result in resolutions if result["intent_sha256"] == sha]
@@ -330,7 +364,11 @@ def plan(root, now, runs_observation, attempts_directory, attempts_observation):
         identifiers = {run["id"] for run in matches} | {result["run"]["id"] for result in saved}
         require(len(identifiers) <= 1, "duplicate_recovery_dispatches")
         if not identifiers:
-            unresolved.append(sha)
+            boundary = later_scheduled_episode(Path(root).resolve(), now, assessment, runs, intent)
+            if boundary is None:
+                unresolved.append(sha)
+            else:
+                historical.append({"intent_sha256": sha, "later_scheduled_acquisition": boundary})
         elif matches and not saved:
             output["new_reconciliations"].append(validate_record({
                 "format": RESULT_FORMAT, "repository": REPOSITORY, "workflow_id": WORKFLOW,
@@ -339,6 +377,11 @@ def plan(root, now, runs_observation, attempts_directory, attempts_observation):
                 **dict.fromkeys(health.AUTHORITY, False)}))
     require(all(result["intent_sha256"] in intents for result in resolutions + cancellations),
             "orphan_recovery_result")
+    if historical:
+        # The prior operation remains unresolved and immutable. Its key is
+        # still used; do not retry it, claim cancellation, or hide uncertainty.
+        output["historical_unresolved_intents"] = sorted(historical, key=lambda row: row["intent_sha256"])
+        output["requires_operator_attention"] = True
     if unresolved:
         output.update(action="blocked", reason="unresolved_dispatch_intent", requires_operator_attention=True,
                       unresolved_intent_sha256=sorted(unresolved))
@@ -390,6 +433,9 @@ provider credentials and cannot itself enforce who invokes the external tool.
             "dispatch_needs_post_intent_workflow_read")
     require(health.timestamp(attempts_observation["observed_at"]) >= health.timestamp(intent["prepared_at"]),
             "dispatch_needs_post_intent_private_read")
+    if any(row["intent_sha256"] == intent_sha256 for row in result.get("historical_unresolved_intents", [])):
+        result.update(action="blocked", reason="acquisition_changed_after_intent", dispatch=None)
+        return result
     if result.get("unresolved_intent_sha256") != [intent_sha256]:
         result.update(action="blocked", reason="intent_already_resolved_or_other_uncertainty",
                       dispatch=None, requires_operator_attention=True)
@@ -412,7 +458,8 @@ provider credentials and cannot itself enforce who invokes the external tool.
                       requires_operator_attention=True)
     else:
         result.update(action="dispatch_once", reason="fresh_first_dispatch_check",
-                      dispatch=dispatch_request(intent["recovery_key"]), requires_operator_attention=False)
+                      dispatch=dispatch_request(intent["recovery_key"]),
+                      requires_operator_attention=bool(result.get("historical_unresolved_intents")))
         result.pop("unresolved_intent_sha256", None)
     return result
 

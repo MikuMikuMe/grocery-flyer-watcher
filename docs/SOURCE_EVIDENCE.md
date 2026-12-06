@@ -37,7 +37,15 @@ Accept market evidence from an actual selected-market flyer, a reliable local ed
 mapping, or a clearly established region-wide advertisement covering that market. This
 can come from third-party sources. Read exclusions and regional editions. A city landing
 page listing a store does not, by itself, establish that every attached leaflet is local.
-An Ontario heading does not settle known conflicting Ontario price variants.
+An actual dated same-banner Ontario-wide in-store advertisement applies to
+Kingston by geographic inclusion unless its terms exclude Kingston, restrict
+participating stores without identifying them, or credible conflicting local
+evidence affects the offer. A Kingston-specific publication takes precedence
+where available. Do not require a separate Kingston page or official account
+login for an otherwise applicable Ontario-wide flyer. A mirror's Ontario
+heading alone does not settle known conflicting Ontario price variants.
+Apply conflicts to the affected items or explicitly restricted scope, not to
+unrelated offers with verified Ontario-wide terms.
 
 `fact_proofs.local_scope_verified` means supported applicability of the advertised offer
 to the market and claimed purchase channel. It does NOT require a live stock lookup,
