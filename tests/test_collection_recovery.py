@@ -21,7 +21,7 @@ CHECK = NOW + timedelta(hours=5)
 def workflow_run(run_id="100", *, created=NOW, event="schedule", status="completed",
                  conclusion="success", title="External flyer collection pilot", branch="main"):
     return {"id": int(run_id), "path": r.WORKFLOW_PATH, "head_branch": branch,
-            "head_sha": COMMIT, "event": event, "status": status,
+            "head_sha": COMMIT, "event": event, "status": status, "run_attempt": 1,
             "conclusion": conclusion if status == "completed" else None,
             "created_at": h.iso(created), "updated_at": h.iso(created + timedelta(seconds=10)),
             "display_title": title,
@@ -285,11 +285,34 @@ class CollectionRecoveryTests(unittest.TestCase):
         self.history["observed_at"] = h.iso(later)
         for runs in ([], [workflow_run("201", created=moment, conclusion="failure")],
                      [workflow_run("201", created=moment, event="workflow_dispatch")],
-                     [workflow_run("202", created=moment)]):
+                     [workflow_run("202", created=moment)],
+                     [dict(workflow_run("201", created=moment), run_attempt=2)],
+                     [dict(workflow_run("201", created=moment), run_attempt=None)]):
             with self.subTest(runs=runs):
                 result = self.plan(now=later, runs=observation(runs, now=later))
                 self.assertEqual(result["reason"], "unresolved_dispatch_intent")
                 self.assertIsNone(result["dispatch"])
+
+    def test_verified_boundary_survives_a_newer_non_schedule_acquisition(self):
+        self.materialize(self.intent())
+        moment = CHECK + timedelta(minutes=10)
+        collect(self.root, records(self.root), run_id="201", moment=moment)
+        # A later acquisition can update freshness without itself being proof
+        # of restored scheduled cadence or of the old uncertain call outcome.
+        newer = moment + timedelta(minutes=30)
+        times = iter([newer, newer + timedelta(seconds=2)])
+        from test_collection_health import runner_for
+        h.collect(self.root, "202", 1, "push", COMMIT,
+                  runner=runner_for(records(self.root)), clock=lambda: next(times))
+        later = newer + timedelta(hours=3)
+        self.history["observed_at"] = h.iso(later)
+        runs = observation([workflow_run("202", created=newer, event="push"),
+                            workflow_run("201", created=moment)], now=later)
+        result = self.plan(now=later, runs=runs)
+        self.assertEqual(result["action"], "persist_intent_then_dispatch_once")
+        proof = result["historical_unresolved_intents"][0]["later_scheduled_acquisition"]
+        self.assertEqual(proof["run_id"], "201")
+        self.assertEqual(proof["current_episode_acquisition_at"], h.iso(newer+timedelta(seconds=2)))
 
     def test_verified_new_episode_does_not_bypass_active_or_cooldown(self):
         self.materialize(self.intent())
