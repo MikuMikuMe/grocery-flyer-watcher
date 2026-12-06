@@ -294,36 +294,50 @@ def matching_run(intent, run):
             health.timestamp(run["created_at"]) >= health.timestamp(intent["prepared_at"]) - timedelta(seconds=60))
 
 
-def later_scheduled_episode(root, now, assessment, runs, intent):
+def later_scheduled_episode(root, now, assessment, runs, intent, observation):
     """Prove a new acquisition episode, never infer the old dispatch outcome."""
     last = assessment["last_successful_acquisition_at"]
     if last is None or health.timestamp(last) <= health.timestamp(intent["prepared_at"]):
         return None
     if recovery_key(last) == intent["recovery_key"]:
         return None
-    # assess() has already independently validated the latest successful receipt
-    # and its immutable source/candidate/packet references. Rebind the exact
-    # acquisition to a real successful scheduled provider run, not just a clock.
-    matches = [receipt for _, receipt in health.health_records(root, now)
-               if receipt["acquisition_finished_at"] == last and receipt["outcome"] != "failed"]
-    if len(matches) != 1:
-        return None
-    receipt = matches[0]
-    if receipt["trigger"] != "schedule":
-        return None
-    acquired = health.timestamp(receipt["acquisition_started_at"])
-    if acquired <= health.timestamp(intent["prepared_at"]):
-        return None
-    matches = [run for run in runs if run["id"] == receipt["run_id"] and
-               run["event"] == "schedule" and run["head_branch"] == "main" and
-               run["status"] == "completed" and run["conclusion"] == "success" and
-               run["head_sha"] == receipt["source_commit"] and
-               health.timestamp(intent["prepared_at"]) < health.timestamp(run["created_at"]) <= acquired and
-               health.timestamp(last) <= health.timestamp(run["updated_at"])]
-    if len(matches) != 1:
-        return None
-    return {"run_id": receipt["run_id"], "run_attempt": receipt["run_attempt"],
-            "acquisition_finished_at": last, "acquisition_source_commit": receipt["source_commit"]}
+    prepared = health.timestamp(intent["prepared_at"])
+    # assess() already validates the latest successful receipt. A later
+    # scheduled success may precede a still-newer push/manual acquisition;
+    # that does not undo the demonstrated episode boundary. Revalidate the
+    # actual historical receipt references before using its provider proof.
+    attempts = {}
+    for request in observation["requests"]:
+        for raw in request["response"]["workflow_runs"]:
+            run_id = str(raw.get("id"))
+            number = raw.get("run_attempt")
+            if type(number) is int and number > 0:
+                attempts.setdefault(run_id, set()).add(number)
+            else:
+                attempts.setdefault(run_id, set()).add(None)
+    receipts = [receipt for _, receipt in health.health_records(root, now)
+                if receipt["outcome"] != "failed" and receipt["trigger"] == "schedule"
+                and prepared < health.timestamp(receipt["acquisition_started_at"])
+                and health.timestamp(receipt["acquisition_finished_at"]) <= health.timestamp(last)]
+    receipts.sort(key=lambda row: health.timestamp(row["acquisition_finished_at"]), reverse=True)
+    for receipt in receipts:
+        acquired = health.timestamp(receipt["acquisition_started_at"])
+        finished = health.timestamp(receipt["acquisition_finished_at"])
+        matches = [run for run in runs if run["id"] == receipt["run_id"] and
+                   attempts.get(run["id"]) == {receipt["run_attempt"]} and
+                   run["event"] == "schedule" and run["head_branch"] == "main" and
+                   run["status"] == "completed" and run["conclusion"] == "success" and
+                   run["head_sha"] == receipt["source_commit"] and
+                   prepared < health.timestamp(run["created_at"]) <= acquired and
+                   finished <= health.timestamp(run["updated_at"])]
+        if len(matches) != 1:
+            continue
+        health.verify_success_references(root, receipt)
+        return {"run_id": receipt["run_id"], "run_attempt": receipt["run_attempt"],
+                "acquisition_finished_at": receipt["acquisition_finished_at"],
+                "acquisition_source_commit": receipt["source_commit"],
+                "current_episode_acquisition_at": last}
+    return None
 
 
 def plan(root, now, runs_observation, attempts_directory, attempts_observation):
@@ -364,7 +378,7 @@ def plan(root, now, runs_observation, attempts_directory, attempts_observation):
         identifiers = {run["id"] for run in matches} | {result["run"]["id"] for result in saved}
         require(len(identifiers) <= 1, "duplicate_recovery_dispatches")
         if not identifiers:
-            boundary = later_scheduled_episode(Path(root).resolve(), now, assessment, runs, intent)
+            boundary = later_scheduled_episode(Path(root).resolve(), now, assessment, runs, intent, runs_observation)
             if boundary is None:
                 unresolved.append(sha)
             else:
