@@ -301,7 +301,7 @@ class CollectionRecoveryTests(unittest.TestCase):
         for run, reason in (
             (workflow_run("202", created=later-timedelta(minutes=1), status="queued"), "collector_run_active"),
             (workflow_run("203", created=later-timedelta(minutes=5), event="workflow_dispatch"), "recent_manual_attempt_cooldown")):
-            result = self.plan(now=later, runs=observation([successful,run], now=later))
+            result = self.plan(now=later, runs=observation([run,successful], now=later))
             self.assertEqual(result["reason"], reason)
             self.assertIsNone(result["dispatch"])
             self.assertEqual(len(result["historical_unresolved_intents"]), 1)
