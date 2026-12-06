@@ -250,6 +250,62 @@ class CollectionRecoveryTests(unittest.TestCase):
                 with self.assertRaises(r.RecoveryError):
                     self.plan(history=history)
 
+    def test_verified_later_scheduled_acquisition_fences_old_uncertainty(self):
+        old = self.intent()
+        _, target = self.materialize(old)
+        old_sha = target.name[:-len(r.SUFFIX)]
+        moment = CHECK + timedelta(minutes=10)
+        collect(self.root, records(self.root), run_id="201", moment=moment)
+        later = moment + timedelta(hours=3)
+        self.history["observed_at"] = h.iso(later)
+        successful = workflow_run("201", created=moment)
+        result = self.plan(now=later, runs=observation([successful], now=later))
+        self.assertEqual(result["action"], "persist_intent_then_dispatch_once")
+        self.assertEqual(result["historical_unresolved_intents"][0]["intent_sha256"], old_sha)
+        self.assertTrue(result["requires_operator_attention"])
+        self.assertFalse(result["new_reconciliations"])
+        self.assertNotEqual(result["intent"]["recovery_key"], old["recovery_key"])
+        _, current = self.materialize(result["intent"])
+        current_sha = current.name[:-len(r.SUFFIX)]
+        guard_time = later + timedelta(seconds=10)
+        self.history["observed_at"] = h.iso(guard_time)
+        guard = r.first_dispatch(self.root, guard_time, observation([successful], now=guard_time),
+                                 self.attempts, self.history, current_sha)
+        self.assertEqual(guard["action"], "dispatch_once")
+        self.assertEqual(guard["historical_unresolved_intents"][0]["intent_sha256"], old_sha)
+        self.assertIsNone(r.first_dispatch(self.root, guard_time,
+                          observation([successful], now=guard_time), self.attempts,
+                          self.history, old_sha)["dispatch"])
+
+    def test_later_receipt_without_matching_scheduled_provider_success_does_not_fence(self):
+        self.materialize(self.intent())
+        moment = CHECK + timedelta(minutes=10)
+        collect(self.root, records(self.root), run_id="201", moment=moment)
+        later = moment + timedelta(hours=3)
+        self.history["observed_at"] = h.iso(later)
+        for runs in ([], [workflow_run("201", created=moment, conclusion="failure")],
+                     [workflow_run("201", created=moment, event="workflow_dispatch")],
+                     [workflow_run("202", created=moment)]):
+            with self.subTest(runs=runs):
+                result = self.plan(now=later, runs=observation(runs, now=later))
+                self.assertEqual(result["reason"], "unresolved_dispatch_intent")
+                self.assertIsNone(result["dispatch"])
+
+    def test_verified_new_episode_does_not_bypass_active_or_cooldown(self):
+        self.materialize(self.intent())
+        moment = CHECK + timedelta(minutes=10)
+        collect(self.root, records(self.root), run_id="201", moment=moment)
+        later = moment + timedelta(hours=3)
+        self.history["observed_at"] = h.iso(later)
+        successful = workflow_run("201", created=moment)
+        for run, reason in (
+            (workflow_run("202", created=later-timedelta(minutes=1), status="queued"), "collector_run_active"),
+            (workflow_run("203", created=later-timedelta(minutes=5), event="workflow_dispatch"), "recent_manual_attempt_cooldown")):
+            result = self.plan(now=later, runs=observation([successful,run], now=later))
+            self.assertEqual(result["reason"], reason)
+            self.assertIsNone(result["dispatch"])
+            self.assertEqual(len(result["historical_unresolved_intents"]), 1)
+
     def test_saved_unmatched_intent_blocks_even_when_provider_lists_no_runs(self):
         self.materialize(self.intent())
         result = self.plan(runs=observation([]))

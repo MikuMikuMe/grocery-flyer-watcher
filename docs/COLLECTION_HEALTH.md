@@ -196,6 +196,13 @@ The decision rules are:
 - A missing response or timeout leaves that intent unresolved. An empty GitHub
   run list is never permission to retry. Only an actual matching provider run,
   named `Food Basics recovery <key>`, resolves the attempted dispatch.
+- A strictly later independently validated successful acquisition receipt, bound
+  to the matching successful main-branch **scheduled** provider run and exact
+  source commit and acquisition interval, can establish a distinct recovery
+  episode. The old intent is retained as historical unresolved evidence, never
+  cancelled or retried. Without that later positive evidence, it remains a
+  blocking uncertainty. Active-run, cooldown, used-key and final fresh checks
+  still apply. This is not proof of repaired hourly scheduling.
 - At most one catch-up is attempted for a given last-successful-acquisition
   episode. A failed catch-up without a newer successful acquisition requires a
   private operational escalation, not another automatic attempt every hour.
