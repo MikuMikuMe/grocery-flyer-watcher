@@ -1,8 +1,8 @@
 # External deterministic collection — Food Basics pilot
 
 GitHub Actions handles bounded public acquisition, source hashing, candidate extraction,
-immutable persistence and retries. This workflow runs hourly at minute 23 UTC and on manual
-request or collector changes. It has no Gmail, private checkpoint, user preferences, receipt,
+immutable persistence and retries. This workflow requests an hourly run at minute 43 UTC.
+It also runs on manual request or changes to collector code on `main`. It has no Gmail, private checkpoint, user preferences, receipt,
 secret or personal address data. Native ChatGPT remains the sole evaluation and authorized
 mail executor. The external workflow is collection only; no competing sender.
 

@@ -127,10 +127,11 @@ close its prepared intent. It cannot close an uncertain post-call attempt.
 
 ## Verify actual hourly execution
 
-The existing workflow has one schedule, minute 23 of every hour. Its explicit
-`23 0-23 * * *` expression preserves the previous `23 * * * *` cadence while
-refreshing the existing registration. This is not a second schedule and does
-not establish that subsequent executions occurred.
+The existing workflow requests one collection at minute 43 of every hour UTC
+(`43 * * * *`). GitHub's scheduled run history provides evidence of actual starts.
+Pushes that change collector code on `main` also exercise the acquisition path.
+Schedule, test and documentation changes run the offline CI checks, keeping those
+changes from initiating a live acquisition.
 
 Run the pinned read-only cadence assessor with the same fresh actual GitHub
 observation used for recovery:

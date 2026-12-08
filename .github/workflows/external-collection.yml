@@ -14,23 +14,16 @@ on:
         default: ''
         type: string
   schedule:
-    # Refresh the existing registration with the same minute-23 hourly cadence.
-    # The explicit 0-23 hour range is equivalent to '*'; there is one scheduler.
-    - cron: '23 0-23 * * *'
+    - cron: '43 * * * *'
   push:
     branches: [main]
+    # Collector code changes run a live smoke test. CI covers schedule, test and documentation edits.
     paths:
       - 'src/grocery_flyer_watch/external_collect.py'
       - 'src/grocery_flyer_watch/collection_health.py'
       - 'src/grocery_flyer_watch/collection_cadence.py'
       - 'src/grocery_flyer_watch/collection_recovery.py'
       - 'src/grocery_flyer_watch/source_artifacts.py'
-      - 'tests/test_external_collect.py'
-      - 'tests/test_collection_health.py'
-      - 'tests/test_collection_cadence.py'
-      - 'tests/test_collection_recovery.py'
-      - 'tests/test_source_artifacts.py'
-      - '.github/workflows/external-collection.yml'
 permissions:
   contents: write
 concurrency:
