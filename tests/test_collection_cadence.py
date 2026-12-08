@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,23 @@ def observation(rows):
 
 
 class CadenceTest(unittest.TestCase):
+    def test_public_workflow_requests_one_hourly_run_and_source_only_pushes(self):
+        path = Path(__file__).resolve().parents[1] / r.WORKFLOW_PATH
+        triggers = path.read_text().split("\npermissions:", 1)[0]
+        crons = re.findall(r"^\s*-\s*cron:\s*(.+)$", triggers, re.M)
+        self.assertEqual([cron.strip("'\"") for cron in crons], ["43 * * * *"])
+        self.assertIn("  workflow_dispatch:\n", triggers)
+        push = triggers.split("\n  push:\n", 1)[1]
+        self.assertIn("    branches: [main]\n", push)
+        path_lines = push.split("\n    paths:\n", 1)[1].splitlines()
+        paths = [line.strip()[2:].strip("'\"") for line in path_lines if line.strip().startswith("- ")]
+        self.assertEqual(set(paths), {
+            "src/grocery_flyer_watch/" + name for name in (
+                "external_collect.py", "collection_health.py", "collection_cadence.py",
+                "collection_recovery.py", "source_artifacts.py",
+            )
+        })
+
     def test_actual_hourly_schedule_starts_confirm_cadence(self):
         result = c.assess(observation([run(100+i, 7+60*i) for i in range(25)]), NOW)
         self.assertEqual(result["cadence_status"], "healthy")
