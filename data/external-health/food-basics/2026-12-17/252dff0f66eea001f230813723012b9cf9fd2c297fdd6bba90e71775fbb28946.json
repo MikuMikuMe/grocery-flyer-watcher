@@ -1,0 +1,31 @@
+{
+  "acquisition_finished_at": "2026-12-17T21:29:02.029756Z",
+  "acquisition_started_at": "2026-12-17T21:28:59.489372Z",
+  "candidate": null,
+  "collector_exit_code": 2,
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-24",
+    "starts_on": "2026-12-17"
+  },
+  "failure_code": "grid_edition_mismatch",
+  "fallback_codes": [],
+  "format": "external-collection-health-v1",
+  "gmail_authorized": false,
+  "market_verified": false,
+  "outcome": "failed",
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "repository_persistence": "not_confirmed_by_acquisition",
+  "retailer_id": "food-basics",
+  "review_packet": null,
+  "run_attempt": 1,
+  "run_id": "50161969118",
+  "source_commit": "1f1e8dde02c0b2ed6abba10eb3f3bd937014a50f",
+  "source_evidence": {
+    "new": true,
+    "path": "data/external-source-evidence/food-basics/2026-12-17_2026-12-24/8e148b26dd6ecb1537842d453207d4ad56b16b2a98ce5a2a12e3c868add7b191.json",
+    "sha256": "8e148b26dd6ecb1537842d453207d4ad56b16b2a98ce5a2a12e3c868add7b191"
+  },
+  "trigger": "schedule"
+}
