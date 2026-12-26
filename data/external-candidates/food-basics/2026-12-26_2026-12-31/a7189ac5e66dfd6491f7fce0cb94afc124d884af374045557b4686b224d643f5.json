@@ -1,0 +1,187 @@
+{
+  "archive": {
+    "page_one_sha256": "6bac2ad8412efa8e9c7c122fecd509f50128c5859c60325e9acef71e39b81830",
+    "page_one_url": "https://flyers.smartcanucks.ca/uploads/pages/308432/food-basics-flyer-december-26-to-311-1.jpg",
+    "sha256": "7426b4d9d987dc22987fbb284c2b3b8090365a5172409bc067645cd441eb4d66",
+    "url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-december-26-to-311"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2026-12-31",
+    "starts_on": "2026-12-26"
+  },
+  "format": "external-candidate-batch-v1",
+  "gmail_authorized": false,
+  "grid": {
+    "scope": "featured_only_region_unverified",
+    "sha256": "af6efe79e1f753d699e6c7208521a629e8dfed5a56ddaf3a23974a21f3051b44",
+    "url": "https://www.weeklyflyer.com/food-basics"
+  },
+  "market_lookup": "Kingston, Ontario, Canada",
+  "market_verified": false,
+  "offers": [
+    {
+      "description": "PRODUCT OF CANADA, 680 G",
+      "name": "LITTLE POTATO CO. POTATOES",
+      "price_field_cad": "2.99",
+      "price_text": "$2.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G",
+      "name": "RASPBERRIES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A.",
+      "name": "SPINACH",
+      "price_field_cad": "1.99",
+      "price_text": "$1.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "UNGRADED BEEF SELECTED VARIETIES 30.82/KG",
+      "name": "FRESH BONELESS WHOLE BEEF TENDERLOIN VACUUM PACK",
+      "price_field_cad": "13.98",
+      "price_text": "$13.98 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 454 G",
+      "name": "STRAWBERRIES",
+      "price_field_cad": "2.88",
+      "price_text": "$2.88 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF CANADA OR MEXICO NO. 1 GRADE 283 G",
+      "name": "GRAPE TOMATOES",
+      "price_field_cad": "3.88",
+      "price_text": "$3.88 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "BAGGED, INCLUDES ZABIHA HALAL SELECTED VARIETIES 7.69/KG",
+      "name": "FRESH CHICKEN DRUMSTICKS",
+      "price_field_cad": "3.49",
+      "price_text": "$3.49 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF PERU, NO. 1 GRADE 8.80/KG",
+      "name": "RED SEEDLESS GRAPES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G PRODUCT OF MEXICO, NO. 1 GRADE 150 - 170 G PRODUCT OF PERU, NO. 1 GRADE 170 G PRODUCT OF COSTA RICA",
+      "name": "RASPBERRIES OR BLACKBERRIES OR BLUEBERRIES OR GOLDEN PINEAPPLE",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF SOUTH AFRICA 4.39/KG",
+      "name": "SEEDLESS ORANGES",
+      "price_field_cad": "1.99",
+      "price_text": "$1.99 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G PRODUCT OF MEXICO, NO. 1 GRADE 150 - 170 G PRODUCT OF PERU, NO. 1 GRADE 170 G",
+      "name": "RASPBERRIES, BLACKBERRIES, BLUEBERRIES, AND GOLDEN BEET",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF SOUTH AFRICA OR U.S.A., 2 LB PRODUCT OF MEXICO, 1 LB",
+      "name": "LEMONS OR LIMES",
+      "price_field_cad": "2.88",
+      "price_text": "$2.88 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "750 G SELECTED VARIETIES",
+      "name": "CRISPY ROTI",
+      "price_field_cad": "3.49",
+      "price_text": "$3.49 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MOROCCO, 2 LB PRODUCT OF MEXICO, 5 PK",
+      "name": "CLEMENTINES OR AVOCADOS",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "SELECTED VARIETIES 8.80/KG",
+      "name": "FRESH PORK TENDERLOIN VACUUM PACK",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "397 G, PRODUCT OF ONTARIO, CANADA NO. 1 GRADE 397 G PRODUCT OF U.S.A., 340 G",
+      "name": "MINI SEEDLESS CUCUMBERS OR DOLE COLOURFUL COLESLAW OR BABY PEELED CARROTS",
+      "price_field_cad": "1.44",
+      "price_text": "$1.44 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "375 G 375 G SELECTED VARIETIES",
+      "name": "SCHNEIDERS OR MAPLE LEAF BACON OR SCHNEIDERS BOLOGNA OR MAPLE LODGE OR ZABIHA HALAL CHICKEN BACON",
+      "price_field_cad": "3.98",
+      "price_text": "$3.98 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "454 G SELECTED VARIETIES",
+      "name": "SELECTION CORN STARCH",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. 3.28/KG",
+      "name": "SWEET POTATO",
+      "price_field_cad": "1.49",
+      "price_text": "$1.49 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "ROMAINE HEARTS PRODUCT OF U.S.A., 3 PK SWEET ASSORTED PEPPERS PRODUCT OF CANADA OR MEXICO, 4 PK",
+      "price_field_cad": "4.99",
+      "price_text": "$4.99 each",
+      "valid_from": null,
+      "valid_to": null
+    }
+  ],
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "retailer_id": "food-basics"
+}
