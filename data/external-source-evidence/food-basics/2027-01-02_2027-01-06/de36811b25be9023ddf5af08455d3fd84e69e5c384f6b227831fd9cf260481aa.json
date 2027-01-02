@@ -1,0 +1,41 @@
+{
+  "archive": {
+    "page_one_sha256": "2ab98e71e8543addad74dccf10abe4c36d6020203e27a95234372f3d247b5de5",
+    "page_one_url": "https://flyers.smartcanucks.ca/uploads/pages/308898/food-basics-flyer-january-2-to-61-1.jpg",
+    "sha256": "d422a2e965d1ac60d208291947041694a6d82979d5627935ace2b21c39fb1b7c",
+    "url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-january-2-to-61"
+  },
+  "candidate_source_observation": {
+    "expected_edition": {
+      "ends_on": "2027-01-06",
+      "starts_on": "2027-01-02"
+    },
+    "observed_at": "2027-01-02T07:02:52.949238Z",
+    "sections": [
+      {
+        "date_status": "parsed",
+        "edition": {
+          "ends_on": "2027-01-06",
+          "starts_on": "2027-01-02"
+        },
+        "heading_sha256": "96a75d16b8c3955a2150b243724172a053f78ae7b41054ed11907da0d90034b5"
+      }
+    ],
+    "sha256": "c43d54ffcbf1af19e81ee3ade6b83637904496f1f5fcb7c80cf1b1b463dd7f6e",
+    "source_id": "weeklyflyer_featured_grid",
+    "url": "https://www.weeklyflyer.com/food-basics"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2027-01-06",
+    "starts_on": "2027-01-02"
+  },
+  "format": "external-source-evidence-v1",
+  "gmail_authorized": false,
+  "market_verified": false,
+  "original_pages": {
+    "manifest_path": "data/external-page-manifests/food-basics/2027-01-02_2027-01-06/7556a6f4b565b23cf2b38aab2f33ef1e9a44c54525c59655cc9c8fa724a6b55c.json",
+    "manifest_sha256": "7556a6f4b565b23cf2b38aab2f33ef1e9a44c54525c59655cc9c8fa724a6b55c"
+  },
+  "retailer_id": "food-basics"
+}

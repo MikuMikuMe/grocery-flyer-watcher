@@ -1,0 +1,163 @@
+{
+  "archive": {
+    "page_one_sha256": "2ab98e71e8543addad74dccf10abe4c36d6020203e27a95234372f3d247b5de5",
+    "page_one_url": "https://flyers.smartcanucks.ca/uploads/pages/308898/food-basics-flyer-january-2-to-61-1.jpg",
+    "sha256": "d422a2e965d1ac60d208291947041694a6d82979d5627935ace2b21c39fb1b7c",
+    "url": "https://flyers.smartcanucks.ca/canada/food-basics-flyer-january-2-to-61"
+  },
+  "coverage_complete": false,
+  "edition": {
+    "ends_on": "2027-01-06",
+    "starts_on": "2027-01-02"
+  },
+  "format": "external-candidate-batch-v1",
+  "gmail_authorized": false,
+  "grid": {
+    "scope": "featured_only_region_unverified",
+    "sha256": "c43d54ffcbf1af19e81ee3ade6b83637904496f1f5fcb7c80cf1b1b463dd7f6e",
+    "url": "https://www.weeklyflyer.com/food-basics"
+  },
+  "market_lookup": "Kingston, Ontario, Canada",
+  "market_verified": false,
+  "offers": [
+    {
+      "description": "Product of Canada 5 LB 1.47 KG #1 Grade Selected",
+      "name": "RUSSET, YELLOW, WHITE OR RED POTATOES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A PRODUCT OF CANADA NO. 1 GRADE",
+      "name": "ROMAINE HEARTS 3 PK RED ONIONS 3 LB",
+      "price_field_cad": "2.98",
+      "price_text": "$2.98 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. NO. 1 GRADE",
+      "name": "CAULIFLOWER",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": null,
+      "name": "STRAWBERRIES PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 454 G BLUEBERRIES PRODUCT OF PERU, NO. 1 GRADE 170 G GOLDEN PINEAPPLE PRODUCT OF COSTA RICA",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MOROCCO, 2 LB PRODUCT OF MEXICO, 5 PK",
+      "name": "CLEMENTINES AVOCADOS",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF CHILI NO. 1 GRADE 6,57/KG",
+      "name": "JUMBO CHERRIES",
+      "price_field_cad": "2.98",
+      "price_text": "$2.98 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE PRODUCT OF MEXICO, NO. 1 GRADE",
+      "name": "RASPBERRIES, 170 G, BLACKBERRIES, 150 - 170 G",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "1 L 850 G SELECTED VARIETIES",
+      "name": "BEST NECTAR OR DIVYA KESAR MANGO",
+      "price_field_cad": "2.99",
+      "price_text": "$2.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "540 - 796 ML SELECTED VARIETIES",
+      "name": "SELECTION OR LIFE SMART TOMATOES",
+      "price_field_cad": "1.97",
+      "price_text": "$1.97 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF ONTARIO CANADA NO. 1 GRADE",
+      "name": "CUCUMBERS",
+      "price_field_cad": "1.49",
+      "price_text": "$1.49 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF MOROCCO, 2 LB PRODUCT OF MEXICO, 5 PK",
+      "name": "CLEMENTINES OR AVOCADOS",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE 170 G OR PRODUCT OF MEXICO, NO. 1 GRADE 150 - 170 G",
+      "name": "RASPBERRIES OR BLACKBERRIES",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF WASHINGTON, U.S.A. EXTRA FANCY GRADE 6.35/KG",
+      "name": "POIRES BOSC, D'ANJOU OU BARTLETT",
+      "price_field_cad": "2.88",
+      "price_text": "$2.88 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF SOUTH AFRICA, 3 LB PRODUCT OF CHILE, 600 G",
+      "name": "ORANGES, KIWI",
+      "price_field_cad": "2.98",
+      "price_text": "$2.98 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF ONTARIO, CANADA NO. 1 GRADE 4.39/KG",
+      "name": "RED DELICIOUS APPLES",
+      "price_field_cad": "1.99",
+      "price_text": "$1.99 /LB",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "398 ML SELECTED VARIETIES",
+      "name": "LIFE SMART ORGANIC BEANS OR CHICK PEAS",
+      "price_field_cad": "1.99",
+      "price_text": "$1.99 each",
+      "valid_from": null,
+      "valid_to": null
+    },
+    {
+      "description": "PRODUCT OF U.S.A. OR MEXICO, NO. 1 GRADE PRODUCT OF PERU, NO. 1 GRADE",
+      "name": "STRAWBERRIES 454 G, BLUEBERRIES 170 G, GOLDEN PINEAPPLE PRODUCT, 454 G",
+      "price_field_cad": "3.99",
+      "price_text": "$3.99 each",
+      "valid_from": null,
+      "valid_to": null
+    }
+  ],
+  "publication_authorized": false,
+  "quality_authorized": false,
+  "retailer_id": "food-basics"
+}
